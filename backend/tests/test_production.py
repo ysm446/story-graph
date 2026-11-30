@@ -328,6 +328,7 @@ def test_production_prompt_does_not_inherit_proposal_only_role(store):
         system = messages[0]["content"]
         assert ("提案用のツールは使わない" in system) == (not execute)
         assert ("ツールで実際に編集する" in system) == execute
+        assert ("試し書き" in system) == (not execute)  # 小説風の試し書きは相談の側だけ
         if execute:
             assert "相談・提案・確認だけを求めた場合は編集しない" in system
 
