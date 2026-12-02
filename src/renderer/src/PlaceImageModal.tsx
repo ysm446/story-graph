@@ -4,6 +4,7 @@ import { CandidatePreview, SeedField, WorkflowSelect } from './ImageCandidate'
 import { ImageEffectModal, ImageModeSwitch, type ImageWindowMode } from './ImageEffect'
 import type { Place } from './types'
 import { useElapsedSeconds } from './useElapsed'
+import { useModalEscape } from './useEscapeKey'
 
 /** 場所の画像の生成ウインドウ(キャラの参照画像と同じ 2 段: LLM が英語プロンプト → 確認・手直し → ComfyUI)。
  *
@@ -112,6 +113,9 @@ export default function PlaceImageModal({
     abortRef.current?.abort()
     onClose()
   }
+  const escRef = useModalEscape(() => {
+    if (phase !== 'generate' && phase !== 'apply') close()
+  })
 
   const switchMode = (next: ImageWindowMode): void => {
     // 加工へ移るときは、開いたときに走り出したプロンプトの作成を止める(加工では使わない)
@@ -151,12 +155,9 @@ export default function PlaceImageModal({
 
   return (
     <div
+      ref={escRef}
       className="fixed inset-0 z-50 flex items-center justify-center"
       style={{ background: 'rgba(0,0,0,0.6)' }}
-      onClick={() => {
-        if (phase === 'generate' || phase === 'apply') return
-        close()
-      }}
     >
       <div
         className="inspector-scrollbar max-h-[92vh] w-[640px] max-w-[92vw] overflow-y-auto rounded-2xl border p-4 shadow-xl shadow-black/50"

@@ -3,6 +3,7 @@ import { api, isAbortError, isVideoAsset, type GeneratedImage } from './api'
 import { CandidatePreview, SeedField, WorkflowSelect } from './ImageCandidate'
 import type { MediaItem } from './types'
 import { useElapsedSeconds } from './useElapsed'
+import { useModalEscape } from './useEscapeKey'
 
 export type ImageWindowMode = 'generate' | 'effect'
 
@@ -170,16 +171,16 @@ export function ImageEffectModal({
   }
 
   const busy = phase !== null
+  const escRef = useModalEscape(() => {
+    if (!busy) close()
+  })
   const chained = source !== initialSource
 
   return (
     <div
+      ref={escRef}
       className="fixed inset-0 z-50 flex items-center justify-center"
       style={{ background: 'rgba(0,0,0,0.6)' }}
-      onClick={() => {
-        if (busy) return
-        close()
-      }}
     >
       <div
         className={`inspector-scrollbar max-h-[92vh] ${widthClass} max-w-[92vw] overflow-y-auto rounded-2xl border p-4 shadow-xl shadow-black/50`}

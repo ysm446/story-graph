@@ -7,6 +7,7 @@ import Lightbox from './Lightbox'
 import MediaPicker from './MediaPicker'
 import type { Character } from './types'
 import { useElapsedSeconds } from './useElapsed'
+import { useModalEscape } from './useEscapeKey'
 import { useFileDrop } from './useFileDrop'
 
 /** キャラクターの参照画像(全身の立ち絵)。
@@ -192,6 +193,9 @@ export default function RefImagePanel({
     setModal(null)
     setCandidate(null)
   }
+  const escRef = useModalEscape(() => {
+    if (phase !== 'generate' && phase !== 'apply') closeModal()
+  })
 
   const switchMode = (next: ImageWindowMode): void => {
     // 加工へ移るときは、開いたときに走り出したプロンプトの作成を止める(加工では使わない)
@@ -372,12 +376,9 @@ export default function RefImagePanel({
       )}
       {modal && !effectOpen && (
         <div
+          ref={escRef}
           className="fixed inset-0 z-50 flex items-center justify-center"
           style={{ background: 'rgba(0,0,0,0.6)' }}
-          onClick={() => {
-            if (phase === 'generate' || phase === 'apply') return
-            closeModal()
-          }}
         >
           <div
             className="inspector-scrollbar max-h-[92vh] w-[640px] max-w-[92vw] overflow-y-auto rounded-2xl border p-4 shadow-xl shadow-black/50"

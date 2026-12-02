@@ -3573,17 +3573,17 @@ function StructureModeInner({
               ] as ContextMenuItem[]}
             />
           )}
-          {/* 名前の入力モーダル(章の作成・名前変更。Electron では window.prompt が使えない) */}
+          {/* 名前の入力モーダル(章の作成・名前変更。Electron では window.prompt が使えない)。
+              地のクリックでは閉じない(入力した文字をドラッグで選んでいて、枠の外で離すと
+              取り消しになっていた)。閉じるのは「取り消し」と Esc だけ */}
           {namePrompt && (
             <div
               className="fixed inset-0 z-50 flex items-center justify-center"
               style={{ background: 'rgba(0,0,0,0.6)' }}
-              onClick={() => setNamePrompt(null)}
             >
               <div
                 className="w-[360px] max-w-[92vw] rounded-2xl border p-4 shadow-xl shadow-black/50"
                 style={{ background: 'var(--bg-card)', borderColor: 'var(--border-strong)' }}
-                onClick={(e) => e.stopPropagation()}
               >
                 <h3 className="mb-3 text-[14px] font-semibold" style={{ color: 'var(--text)' }}>
                   {namePrompt.label}

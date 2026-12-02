@@ -4,6 +4,7 @@ import { CandidatePreview, SeedField, WorkflowSelect } from './ImageCandidate'
 import { ImageEffectModal, ImageModeSwitch, type ImageWindowMode } from './ImageEffect'
 import type { Character, StoryNode } from './types'
 import { useElapsedSeconds } from './useElapsed'
+import { useModalEscape } from './useEscapeKey'
 
 const MAX_REFS = 3
 
@@ -144,6 +145,9 @@ export default function SceneImageModal({
     onGenerated() // 生成のたびに保存した設定を node に反映させる(次に開いたときの復元用)
     onClose()
   }
+  const escRef = useModalEscape(() => {
+    if (phase !== 'generate' && phase !== 'apply') close()
+  })
 
   const toggle = (id: string): void => {
     setSelected((cur) => {
@@ -201,12 +205,9 @@ export default function SceneImageModal({
 
   return (
     <div
+      ref={escRef}
       className="fixed inset-0 z-50 flex items-center justify-center"
       style={{ background: 'rgba(0,0,0,0.6)' }}
-      onClick={() => {
-        if (phase === 'generate' || phase === 'apply') return
-        close()
-      }}
     >
       <div
         className="inspector-scrollbar max-h-[92vh] w-[720px] max-w-[92vw] overflow-y-auto rounded-2xl border p-4 shadow-xl shadow-black/50"

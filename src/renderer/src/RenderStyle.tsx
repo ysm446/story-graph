@@ -3,6 +3,7 @@ import { api } from './api'
 import { showStatusNotice } from './statusNotice'
 import type { Character, StylePreset } from './types'
 import { askConfirm } from './ConfirmDialog'
+import { useModalEscape } from './useEscapeKey'
 
 /** 清書の条件(スタイルプリセット / POV / 本文フォント)を、鑑賞モードと
  *  構造モードの清書タブで共有するための部品。
@@ -301,6 +302,8 @@ export function PresetEditorModal({
     }
   }
 
+  const escRef = useModalEscape(onClose)
+
   const handleDelete = async (): Promise<void> => {
     if (!form.id) return
     if (!(await askConfirm(`プリセット「${form.name}」を削除しますか?`, '削除'))) return
@@ -316,9 +319,9 @@ export function PresetEditorModal({
 
   return (
     <div
+      ref={escRef}
       className="fixed inset-0 z-50 flex items-center justify-center"
       style={{ background: 'rgba(0,0,0,0.6)' }}
-      onClick={onClose}
     >
       <div
         className="w-[560px] max-w-[92vw] rounded-2xl border p-4 shadow-xl shadow-black/50"

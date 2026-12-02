@@ -20,6 +20,7 @@ import StructureMode from './modes/StructureMode'
 import ReaderMode from './modes/ReaderMode'
 import CharactersMode from './modes/CharactersMode'
 import SettingsMode from './modes/SettingsMode'
+import { useModalEscape } from './useEscapeKey'
 
 type Mode = 'structure' | 'reader' | 'characters'
 
@@ -276,6 +277,7 @@ export default function App(): React.JSX.Element {
     setSettingsOpen(false)
     setSettingsVersion((v) => v + 1)
   }
+  const escRef = useModalEscape(closeSettings)
 
   useEffect(() => {
     // ドロップゾーン外への誤ドロップでウィンドウがファイル表示に遷移するのを防ぐ
@@ -502,9 +504,9 @@ export default function App(): React.JSX.Element {
       {/* 設定ポップアップ */}
       {settingsOpen && (
         <div
+          ref={escRef}
           className="fixed inset-0 z-50 flex items-center justify-center"
           style={{ background: 'rgba(0,0,0,0.6)' }}
-          onClick={closeSettings}
         >
           <div
             className="flex h-[85vh] w-[900px] max-w-[94vw] flex-col overflow-hidden rounded-2xl border shadow-xl shadow-black/50"

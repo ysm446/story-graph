@@ -6,6 +6,7 @@ import type { Character, SceneEntry } from './types'
 import { useElapsedSeconds } from './useElapsed'
 import { applyVoiceRate } from './voiceRate'
 import { askConfirm } from './ConfirmDialog'
+import { useModalEscape } from './useEscapeKey'
 
 const inputStyle = { background: 'var(--bg-input)', borderColor: 'var(--border)' }
 const secondaryStyle = { borderColor: 'var(--border-strong)', color: 'var(--text-dim)' }
@@ -152,6 +153,7 @@ export default function VoiceScriptModal({
     if (dirty && !(await askConfirm('保存していない直しがあります。閉じますか?', '閉じる'))) return
     onClose()
   }
+  const escRef = useModalEscape(() => void handleClose())
 
   const speakerLabel = (speaker: string): string => {
     if (speaker === 'narrator') return '語り手'
@@ -166,7 +168,7 @@ export default function VoiceScriptModal({
   ]
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center" style={{ background: 'rgba(0,0,0,0.6)' }} onClick={handleClose}>
+    <div ref={escRef} className="fixed inset-0 z-50 flex items-center justify-center" style={{ background: 'rgba(0,0,0,0.6)' }}>
       <div
         className="flex max-h-[92vh] w-[920px] max-w-[92vw] flex-col rounded-2xl border p-4 shadow-xl shadow-black/50"
         style={{ background: 'var(--bg-card)', borderColor: 'var(--border-strong)' }}

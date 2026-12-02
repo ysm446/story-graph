@@ -930,6 +930,33 @@ store.save_chat_messages(chat['id'], [
     win.destroy()
     return
   }
+  if (process.argv.includes('--modals')) {
+    // 入力欄のあるモーダル: 地のクリックでは閉じない / Esc はいちばん手前のモーダルだけを閉じる(2026-12-02)
+    const key = async (keyCode) => { win.webContents.sendInputEvent({ type: 'keyDown', keyCode }); win.webContents.sendInputEvent({ type: 'keyUp', keyCode }); await pause(400) }
+    const mouseClick = async (x, y) => { for (const type of ['mouseDown', 'mouseUp']) win.webContents.sendInputEvent({ type, x, y, button: 'left', clickCount: 1 }); await pause(400) }
+    const layers = `[...document.querySelectorAll('.fixed.inset-0')].length`
+    await js(`document.querySelector('button[aria-label="設定"]').click()`)
+    await pause(400)
+    await assert(`${layers} === 1 && [...document.querySelectorAll('h3')].some(e => e.textContent.trim() === '設定')`, '設定が開く')
+    await mouseClick(5, 5)
+    await assert(`${layers} === 1`, '設定は地のクリックでは閉じない')
+    await click('清書(スタイルプリセット)')
+    await pause(400)
+    await js(`[...document.querySelectorAll('.fixed.inset-0 button')].find(e => e.textContent.includes('新規')).click()`)
+    await pause(400)
+    await assert(`${layers} === 2`, '設定の上にスタイルプリセットの編集モーダルが開く')
+    await mouseClick(5, 5)
+    await assert(`${layers} === 2`, '編集モーダルは地のクリックでは閉じない')
+    writeFileSync(join(target, 'modals-nested.png'), (await win.webContents.capturePage()).toPNG())
+    await key('Escape')
+    await assert(`${layers} === 1 && [...document.querySelectorAll('h3')].some(e => e.textContent.trim() === '設定')`, 'Esc は手前の編集モーダルだけを閉じ、設定は残る')
+    await key('Escape')
+    await assert(`${layers} === 0`, 'もう一度 Esc で設定が閉じる')
+    if (errors.length) throw new Error(errors.join('\n'))
+    console.log('Screenshots: ' + target)
+    win.destroy()
+    return
+  }
   if (process.argv.includes('--media')) {
     // 資料庫のメディアページ(作品全体のストックの一覧)と、ストックの「作品全体から選ぶ」(使い回し)
     const { copyFileSync } = require('node:fs')

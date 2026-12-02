@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import Cropper, { type Area } from 'react-easy-crop'
+import { useModalEscape } from './useEscapeKey'
 
 const OUTPUT_SIZE = 512
 
@@ -90,6 +91,10 @@ export default function ImageCropModal({
     setCroppedArea(areaPixels)
   }, [])
 
+  const escRef = useModalEscape(() => {
+    if (!busy) onCancel()
+  })
+
   const handleConfirm = async (): Promise<void> => {
     if (!imageUrl || !croppedArea || busy) return
     setBusy(true)
@@ -108,9 +113,9 @@ export default function ImageCropModal({
 
   return (
     <div
+      ref={escRef}
       className="fixed inset-0 z-50 flex items-center justify-center"
       style={{ background: 'rgba(0,0,0,0.6)' }}
-      onClick={onCancel}
     >
       <div
         className="w-[520px] max-w-[92vw] rounded-2xl border p-4 shadow-xl shadow-black/50"

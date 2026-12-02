@@ -1,7 +1,7 @@
 # UI スタイルガイド(色・タイポ・余白・部品)
 
 作成日時: 2026-08-09 16:00
-更新日時: 2026-11-17 01:44
+更新日時: 2026-12-02 20:48
 
 新しい画面や部品を足すときに **見た目を揃えるための具体値** をまとめる。
 [overview.md](overview.md) がアーキテクチャの入口なら、本書は UI の入口。
@@ -350,8 +350,9 @@ Tailwind の既定スケール(`1 = 4px`)をそのまま使う。**使う段は�
 <div className="absolute left-0 top-8 z-50 w-72 rounded-xl border p-1.5 shadow-lg shadow-black/40"
      style={{ background: 'var(--bg-card)', borderColor: 'var(--border-strong)' }}>
 
-// モーダル(オーバーレイをクリックで閉じ、中身は stopPropagation)
-<div className="fixed inset-0 z-50 flex items-center justify-center" style={{ background: 'rgba(0,0,0,0.6)' }} onClick={onCancel}>
+// モーダル。入力欄やドラッグ操作のあるものは地の onClick を付けない(下の「地のクリック」)。
+// 見るだけ・確認だけのものは地に onClick={onCancel} を付け、中身は stopPropagation
+<div className="fixed inset-0 z-50 flex items-center justify-center" style={{ background: 'rgba(0,0,0,0.6)' }}>
   <div className="w-[520px] max-w-[92vw] rounded-2xl border p-4 shadow-xl shadow-black/50"
        style={{ background: 'var(--bg-card)', borderColor: 'var(--border-strong)' }}
        onClick={(e) => e.stopPropagation()}>
@@ -402,6 +403,15 @@ Tailwind の既定スケール(`1 = 4px`)をそのまま使う。**使う段は�
 - タイトルは `h3`・`text-[14px] font-semibold`。説明を添えるときは `mb-1` にして、下に `text-[11px]`・`--text-faint` の文
 - **閉じる操作は下端の右**。確定のあるものは「取り消し(二次)… 確定(主ボタン)」、見るだけのものは二次ボタンの「閉じる」。
   生成ウインドウ(画像の生成)は「[閉じる / 取り消し] …… [決定]」の並び(§4 画像のドロップ枠)
+- **地のクリック**(2026-12-02): **入力欄やドラッグ操作(スライダー・切り抜き)のあるモーダルは、地のクリックで閉じない**。
+  入力した文字をドラッグで選んでいて枠の外で離すと、地のクリックになって取り消されていた。閉じるのは下端のボタンと Esc。
+  Esc は `useModalEscape(閉じる処理)`(`useEscapeKey.ts`)が返す ref を地の `div` に付けて受ける。モーダルが重なっているときは
+  いちばん手前のものだけが閉じる(手前に拡大表示・確認ダイアログ・別のモーダルがあるあいだは何もしない)。処理中は閉じない
+  ものは、閉じる処理の側で止める(画像の生成中・採用中など)。対象: 章の名前の入力(`StructureMode.tsx` の `namePrompt`)、ライブラリの新規作成、
+  カードの書き出し、設定、清書スタイルの編集(`RenderStyle.tsx`)、台本(`VoiceScriptModal.tsx`)、
+  画像の生成 3 つ(`SceneImageModal` / `PlaceImageModal` / `RefImagePanel`)、画像の加工(`ImageEffect.tsx`)、切り抜き(`ImageCropModal.tsx`)。
+  見るだけ・選ぶだけ・確認だけのもの(確認ダイアログ、まとめて更新、生成情報 `GenMeta`、モデルの選択 `ModelBar`、
+  ストック `MediaPicker`)は、今までどおり地のクリックで閉じる。新しいモーダルに入力欄を置くときは、地の `onClick` を付けない
 - 例外: 高さいっぱいの大きなモーダル(設定)はヘッダーの行を持ち、その右端に ✕ の記号ボタン
   (`flex h-6 w-6 items-center justify-center rounded-md text-[13px]`、hover で `--accent-soft`、`aria-label` と `data-tip` は「閉じる」)
 

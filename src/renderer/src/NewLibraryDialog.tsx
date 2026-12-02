@@ -58,7 +58,6 @@ export default function NewLibraryDialog({
     <div
       className="fixed inset-0 z-50 flex items-center justify-center"
       style={{ background: 'rgba(0,0,0,0.6)' }}
-      onClick={onCancel}
     >
       <form
         role="dialog"
