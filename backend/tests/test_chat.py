@@ -1092,3 +1092,34 @@ def test_suggest_consult_still_uses_the_story(store, monkeypatch):
     assert result == ["アヤはケンを許せるか相談したい"]
     assert "## シーン一覧" in seen["prompt"] and "第一話" in seen["prompt"]
     assert seen["label"] == "質問候補"
+
+
+def test_branch_recent_memories_keep_fold_order_after_reextract_and_insert(store):
+    """非正史の長い枝で途中のイベントを作り直したり割り込み挿入しても、「最近の出来事」が枝の物語順を保つ。"""
+    canon = store.canon_path()
+    b1 = store.append_node({"beat": "枝1", "cast": ["aya"]}, [
+        {"type": "memory_add", "payload": {"char": "aya", "content": "枝の最初期の記憶", "importance": 0.2}},
+    ], parent_id=canon[0], force_draft=True)
+    cur = b1
+    for i in range(2, 20):
+        cur = store.append_node({"beat": f"枝{i}", "cast": ["aya"]}, [
+            {"type": "memory_add", "payload": {"char": "aya", "content": f"枝の記憶{i}", "importance": 0.2}},
+        ], parent_id=cur["id"], force_draft=True)
+
+    # 枝の先頭付近のイベントを後から置換(rowid が末尾より大きくなる)し、さらに途中に割り込み挿入する
+    store.replace_events(b1["id"], [
+        {"type": "memory_add", "payload": {"char": "aya", "content": "書き直した枝1の記憶", "importance": 0.2}},
+    ])
+    store.insert_node_after(b1["id"], {"beat": "枝1.5", "cast": ["aya"]}, [
+        {"type": "memory_add", "payload": {"char": "aya", "content": "割り込んだ枝1.5の記憶", "importance": 0.2}},
+    ])
+
+    branch_path = chat_agent._visible_path(store, cur["id"], "upto")
+    system = chat_agent.build_character_system(store, branch_path, "aya", "interview")
+    recent_section = system.split("## 最近の出来事\n")[1].split("\n\n## この会話について")[0]
+    # 枝の末尾(15〜19)が時系列順で「最近の出来事」に入り、書き直した序盤の記憶が最新扱いにならない
+    assert [f"- 枝の記憶{i}" for i in range(15, 20)] == [
+        line for line in recent_section.splitlines() if line.startswith("- ")
+    ]
+    assert "書き直した枝1の記憶" not in recent_section
+    assert "割り込んだ枝1.5の記憶" not in recent_section

@@ -352,3 +352,72 @@ def test_chapter_digest_survives_the_memory_limit(store):
     assert len(contents) <= rendering.MEMORY_LIMIT
     assert "第一章で誓いを立てた" in contents  # まとめは残る
     assert any(c.startswith("当章の出来事") for c in contents)  # 直近も入る
+
+
+def test_render_separates_before_state_and_scene_changes_with_labels(store):
+    """清書プロンプトは開始時点の状態と当シーンの変化を分け、関係のラベルと温度感を渡す。"""
+    first, second = store.canon_path()
+    store.replace_events(first, store.list_events(first) + [
+        {"type": "fact_set", "payload": {"scope": "char", "char": "aya", "key": "目的", "value": "ケンと旅する"}},
+        {"type": "relationship_update", "payload": {
+            "char": "aya", "target": "ken", "delta": 0.45, "label": "信頼する旅の仲間", "reason": "助けられた",
+        }},
+        {"type": "memory_add", "payload": {"char": "aya", "content": "森でケンに助けられた", "importance": 0.7}},
+    ])
+    store.replace_events(second, [
+        {"type": "fact_set", "payload": {"scope": "char", "char": "aya", "key": "目的", "value": "真相を暴く"}},
+        {"type": "fact_set", "payload": {"scope": "char", "char": "aya", "key": "知っていること", "value": "ケンは密偵"}},
+        {"type": "fact_set", "payload": {"scope": "char", "char": "ken", "key": "裏任務", "value": "監視継続"}},
+        {"type": "relationship_update", "payload": {
+            "char": "aya", "target": "ken", "delta": -0.85, "label": "裏切り者", "reason": "追手に合図を送っていた",
+        }},
+        {"type": "memory_add", "payload": {"char": "aya", "content": "橋でケンの裏切りを目撃した", "importance": 0.9}},
+    ])
+    preset = store.list_presets()[0]
+    node = store.get_node(second)
+
+    user_all = rendering.build_render_messages(store, node, preset, None, None)[1]["content"]
+    before_block = user_all.split("## シーン開始時点の状態\n")[1].split("\n\n## このシーンで起きる変化")[0]
+    changes_block = user_all.split("## このシーンで起きる変化")[1].split("\n\n## このシーンのビート")[0]
+
+    # 開始時点には変化前の事実・関係ラベル・過去の記憶だけが入り、当シーンの発覚や新記憶は混ざらない
+    assert "アヤ: 目的=ケンと旅する" in before_block
+    assert "アヤ → ケン: 好意的「信頼する旅の仲間」(+0.45)" in before_block
+    assert "アヤの記憶: 森でケンに助けられた" in before_block
+    assert "ケンは密偵" not in before_block
+    assert "裏切り者" not in before_block
+    assert "橋でケンの裏切りを目撃した" not in before_block
+
+    # 変化ブロックには前→後の推移・理由・当シーンで得る記憶が入る
+    assert "目的: ケンと旅する → 真相を暴く" in changes_block
+    assert "知っていること=ケンは密偵" in changes_block
+    assert (
+        "アヤ → ケン: 好意的「信頼する旅の仲間」(+0.45) → 敵対的「裏切り者」(-0.40)"
+        "(理由: 追手に合図を送っていた)"
+    ) in changes_block
+    assert "アヤがこのシーンで得る記憶: 橋でケンの裏切りを目撃した" in changes_block
+
+    # POV 指定時は変化ブロックでも他キャラの秘密を漏らさない
+    user_pov = rendering.build_render_messages(store, node, preset, "aya", None)[1]["content"]
+    assert "監視継続" not in user_pov
+    assert "知っていること=ケンは密偵" in user_pov
+
+
+def test_render_after_chapter_boundary_sees_chapter_digest_in_before_state(store):
+    """章の出口の直後に未分類シーンが続くときも、開始時点の状態に前章のまとめが反映される。"""
+    first, second = store.canon_path()
+    store.replace_events(first, store.list_events(first) + [
+        {"type": "memory_add", "payload": {"char": "aya", "content": "生の記憶", "importance": 0.5}},
+    ])
+    g = store.create_group("第一章", [first])
+    raw_ids = [e["id"] for e in store.list_events(first) if e["type"] == "memory_add"]
+    store.save_group_digest(g["id"], [
+        {"type": "memory_compress",
+         "payload": {"char": "aya", "replaces": raw_ids, "summary": "第一章の要約記憶", "importance": 0.8}},
+    ])
+    preset = store.list_presets()[0]
+    user = rendering.build_render_messages(store, store.get_node(second), preset, None, None)[1]["content"]
+    before_block = user.split("## シーン開始時点の状態\n")[1].split("\n\n## このシーンのビート")[0]
+    assert "アヤの記憶: 第一章の要約記憶" in before_block
+    assert "生の記憶" not in before_block
+    assert "## このシーンで起きる変化" not in user

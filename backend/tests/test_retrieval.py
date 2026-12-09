@@ -67,3 +67,35 @@ def test_index_removed_with_events(store):
     assert store.conn.execute("SELECT COUNT(*) FROM memories_fts").fetchone()[0] == 1
     store.replace_events(n1["id"], [{"type": "char_introduce", "payload": {"char": "aya"}}])
     assert store.conn.execute("SELECT COUNT(*) FROM memories_fts").fetchone()[0] == 0
+
+
+def test_search_applies_decay_along_non_canon_branch(store):
+    """正史でない長い分岐ルート(story_order == -1)でも、path を渡せば枝上の距離で時間減衰する。"""
+    root = store.append_node({"beat": "正史1", "cast": ["aya"]}, [
+        {"type": "char_introduce", "payload": {"char": "aya"}},
+    ])
+    store.append_node({"beat": "正史2", "cast": ["aya"]})  # 正史は別方向へ進む
+
+    # root から分岐して 40 シーン進める(どちらも同じ重要度・同じキーワードを含む)
+    cur = store.append_node({"beat": "分岐の始まり", "cast": ["aya"]}, [
+        _memory("aya", "分岐序盤の古い暗号メモ", importance=0.5),
+    ], parent_id=root["id"], force_draft=True)
+    branch_scenes = [root["id"], cur["id"]]
+    for i in range(40):
+        cur = store.append_node({"beat": f"分岐の途中{i}", "cast": ["aya"]}, [], parent_id=cur["id"], force_draft=True)
+        branch_scenes.append(cur["id"])
+    tail = store.append_node({"beat": "分岐の終盤", "cast": ["aya"]}, [
+        _memory("aya", "分岐終盤の新しい暗号メモ", importance=0.5),
+    ], parent_id=cur["id"], force_draft=True)
+    branch_scenes.append(tail["id"])
+
+    # DB 上の story_order は両方 -1(正史外)
+    rows = store.conn.execute("SELECT story_order FROM memories").fetchall()
+    assert [r["story_order"] for r in rows] == [-1, -1]
+
+    candidates = set(store.get_state(tail["id"])["chars"]["aya"]["memories"])
+    hits = retrieval.search_memories(
+        store.conn, "暗号メモを確認する", candidates, len(branch_scenes) - 1,
+        top_k=2, half_life=20.0, path=branch_scenes,
+    )
+    assert [h["content"] for h in hits] == ["分岐終盤の新しい暗号メモ", "分岐序盤の古い暗号メモ"]

@@ -18,6 +18,7 @@ import llm
 import retrieval
 import setting_documents
 import story_clock
+from fold import describe_score
 from store import Store, _is_turn_start
 
 
@@ -428,6 +429,7 @@ def _tool_search_memories(store: Store, path: list[str], scope: str, args: dict[
     hits = retrieval.search_memories(
         store.conn, query, candidates, current_order, top_k=MEMORY_TOP_K,
         half_life=retrieval.half_life(store.get_settings()),
+        path=path if scope != "all" else None,
     )
     origins = {
         h["id"]: store.conn.execute("SELECT node_id FROM events WHERE id = ?", (h["event_id"],)).fetchone()
@@ -578,22 +580,6 @@ def appearance_hint(char: dict[str, Any] | None) -> str:
     return text
 
 
-def describe_score(score: float) -> str:
-    if score >= 0.6:
-        return "深い信頼・愛情"
-    if score >= 0.3:
-        return "好意的"
-    if score >= 0.1:
-        return "やや好意的"
-    if score > -0.1:
-        return "中立"
-    if score > -0.3:
-        return "やや警戒"
-    if score > -0.6:
-        return "敵対的"
-    return "強い憎しみ・恐れ"
-
-
 def _select_memories(
     store: Store, memory_ids: list[str]
 ) -> tuple[list[Any], list[Any], int]:
@@ -618,15 +604,20 @@ def _select_memories(
 def _memories_newest_first(store: Store, memory_ids: list[str]) -> list[Any]:
     if not memory_ids:
         return []
-    placeholders = ",".join("?" for _ in memory_ids)
-    # 新しい順。分岐ノード上の記憶(story_order < 0)は retrieval と同じく「いま」扱い。
-    # 同じシーンの記憶は story_order が同じなので、イベントの並びで後のものを先にする(rowid は
-    # _sync_memories がイベントの順に振る)。これが無いと同じシーンの中の順がランダムな ID で決まる
-    return store.conn.execute(
-        f"SELECT id, content, importance, event_id FROM memories WHERE id IN ({placeholders})"
-        " ORDER BY (story_order IS NULL OR story_order < 0) DESC, story_order DESC, rowid DESC",
-        memory_ids,
-    ).fetchall()
+    unique_ids = list(dict.fromkeys(memory_ids))
+    by_id: dict[str, Any] = {}
+    for i in range(0, len(unique_ids), 500):
+        chunk = unique_ids[i : i + 500]
+        placeholders = ",".join("?" for _ in chunk)
+        for r in store.conn.execute(
+            f"SELECT id, content, importance, event_id FROM memories WHERE id IN ({placeholders})",
+            chunk,
+        ):
+            by_id[r["id"]] = r
+    # memory_ids は fold がルートから現在ノードまでの道順・イベント seq 順(章のまとめも境界位置)で
+    # 積んだ配列なので、逆順にするだけで正史・分岐・島を問わず(途中の再抽出や割り込み挿入の後でも)
+    # 正確な新しい順になる
+    return [by_id[mid] for mid in dict.fromkeys(reversed(memory_ids)) if mid in by_id]
 
 
 def _by_importance(rows: list[Any]) -> list[Any]:

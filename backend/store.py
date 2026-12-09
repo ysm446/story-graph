@@ -2847,12 +2847,14 @@ class Store:
 
     def state_before(self, node_id: str) -> dict[str, Any]:
         """node_id のイベントを当てる直前の状態(パス上の親の状態)。先頭のノードなら空の状態。
-        検証・生成コンテキスト・インスペクタに使う。章のまとめは出口のノードで当たるので、
-        親の状態がそのまま入口の状態になる"""
+        検証・生成コンテキスト・清書・インスペクタに使う。親が章の出口(まとめの境界)なら、
+        その章のまとめを当てた状態がこのノードの入口の状態になる。"""
         parent = self.parent_of(node_id)
         if parent is None:
             return fold_mod.empty_state()
-        return self.get_state(parent)
+        state = self.get_state(parent)
+        digest = self._digest_by_tail().get(parent)
+        return fold_mod.fold(state, digest) if digest else state
 
     def validate(self, node_id: str) -> list[str]:
         node = self.get_node(node_id)

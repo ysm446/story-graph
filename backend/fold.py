@@ -48,6 +48,29 @@ def _clamp(value: float) -> float:
     return max(-1.0, min(1.0, value))
 
 
+def describe_score(score: float) -> str:
+    if score >= 0.6:
+        return "深い信頼・愛情"
+    if score >= 0.3:
+        return "好意的"
+    if score >= 0.1:
+        return "やや好意的"
+    if score > -0.1:
+        return "中立"
+    if score > -0.3:
+        return "やや警戒"
+    if score > -0.6:
+        return "敵対的"
+    return "強い憎しみ・恐れ"
+
+
+def format_relationship(rel: dict[str, Any]) -> str:
+    """関係の温度感・ラベル・数値を 1 つの表現にまとめる(生成・清書プロンプト用)。"""
+    score = float(rel.get("score") or 0.0)
+    label = f"「{rel['label']}」" if rel.get("label") else ""
+    return f"{describe_score(score)}{label}({score:+.2f})"
+
+
 def _ensure_char(state: dict[str, Any], char_id: str) -> dict[str, Any]:
     char = state["chars"].get(char_id)
     if char is None:

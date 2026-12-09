@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from typing import Any, AsyncIterator
 
+from fold import format_relationship
 import llm
 import story_clock
 from store import Store
@@ -76,18 +77,19 @@ def _memory_contents(store: Store, memory_ids: list[str], limit: int = MEMORY_LI
     return contents
 
 
-def _state_summary(store: Store, node_id: str, cast: list[str], pov_char: str | None) -> str:
-    """レンダー用の状態要約。pov 指定時は pov キャラが知る情報のみ。
+def _state_summary(store: Store, state: dict[str, Any], cast: list[str], pov_char: str | None) -> str:
+    """レンダー用の開始時点の状態要約。pov 指定時は pov キャラが知る情報のみ。
 
     world facts は「誰もが知っている公のこと」という規約(2026-07-29。秘密は
     知っているキャラの char fact に置く)なので、POV でも出してよい。
     """
-    state = store.get_state(node_id)
     lines: list[str] = []
     for key, value in state["world"]["facts"].items():
         lines.append(f"世界: {key} = {value}")
     target_chars = [pov_char] if pov_char else cast
     for char_id in target_chars:
+        if not char_id:
+            continue
         cs = state["chars"].get(char_id)
         if cs is None:
             continue
@@ -99,10 +101,103 @@ def _state_summary(store: Store, node_id: str, cast: list[str], pov_char: str | 
         for target, rel in cs["relationships"].items():
             target_char = store.get_character(target)
             target_name = target_char["name"] if target_char else target
-            lines.append(f"{name} → {target_name}: {rel['score']:+.2f}")
+            lines.append(f"{name} → {target_name}: {format_relationship(rel)}")
         for content in _memory_contents(store, cs["memories"]):
             lines.append(f"{name}の記憶: {content}")
     return "\n".join(lines) or "(状態情報なし)"
+
+
+def _scene_changes_block(
+    store: Store,
+    node: dict[str, Any],
+    before: dict[str, Any],
+    after: dict[str, Any],
+    cast: list[str],
+    pov_char: str | None,
+) -> list[str]:
+    """このシーンの中で起きる状態変化(before → after の差分 + 理由・新規記憶)。
+
+    冒頭時点ではまだ起きていない変化を「シーン開始時点の状態」から分離して渡すことで、
+    終盤の発覚や関係変化を冒頭から先取りしてしまうのを防ぐ。POV 指定時は視点キャラの知る範囲に絞る。
+    """
+    lines: list[str] = []
+    before_world = before["world"]["facts"]
+    for key, value in after["world"]["facts"].items():
+        if key not in before_world:
+            lines.append(f"世界: {key} = {value}")
+        elif before_world[key] != value:
+            lines.append(f"世界: {key}: {before_world[key]} → {value}")
+
+    rel_reasons: dict[tuple[str, str], list[str]] = {}
+    new_memories: dict[str, list[str]] = {}
+    for event in node.get("events") or []:
+        etype = event.get("type")
+        payload = event.get("payload") or {}
+        if etype in ("relationship_update", "relationship_set"):
+            cid, target, reason = payload.get("char"), payload.get("target"), payload.get("reason")
+            if cid and target and reason:
+                rel_reasons.setdefault((cid, target), []).append(str(reason))
+        elif etype == "memory_add":
+            cid, content = payload.get("char"), payload.get("content")
+            if cid and content:
+                new_memories.setdefault(cid, []).append(str(content))
+
+    target_chars = [pov_char] if pov_char else cast
+    for char_id in target_chars:
+        if not char_id:
+            continue
+        b_cs = before["chars"].get(char_id)
+        a_cs = after["chars"].get(char_id)
+        if a_cs is None:
+            continue
+        char = store.get_character(char_id)
+        name = char["name"] if char else char_id
+
+        b_facts = (b_cs or {}).get("facts") or {}
+        fact_diffs: list[str] = []
+        for k, v in (a_cs.get("facts") or {}).items():
+            if k not in b_facts:
+                fact_diffs.append(f"{k}={v}")
+            elif b_facts[k] != v:
+                fact_diffs.append(f"{k}: {b_facts[k]} → {v}")
+        if fact_diffs:
+            lines.append(f"{name}: {', '.join(fact_diffs)}")
+
+        b_rels = (b_cs or {}).get("relationships") or {}
+        for target, a_rel in (a_cs.get("relationships") or {}).items():
+            b_rel = b_rels.get(target)
+            changed = (
+                b_rel is None
+                or float(b_rel.get("score") or 0.0) != float(a_rel.get("score") or 0.0)
+                or b_rel.get("label") != a_rel.get("label")
+            )
+            reasons = rel_reasons.get((char_id, target))
+            if not changed and not reasons:
+                continue
+            target_char = store.get_character(target)
+            target_name = target_char["name"] if target_char else target
+            reason_note = f"(理由: {' / '.join(reasons)})" if reasons else ""
+            if b_rel is None:
+                lines.append(f"{name} → {target_name}: {format_relationship(a_rel)}{reason_note}")
+            else:
+                lines.append(
+                    f"{name} → {target_name}: {format_relationship(b_rel)} → {format_relationship(a_rel)}{reason_note}"
+                )
+
+        if (b_cs or {}).get("status") != "retired" and a_cs.get("status") == "retired":
+            retire_note = f"({a_cs['retire_reason']})" if a_cs.get("retire_reason") else ""
+            lines.append(f"{name}: このシーンで退場{retire_note}")
+
+        for content in new_memories.get(char_id, []):
+            lines.append(f"{name}がこのシーンで得る記憶: {content}")
+
+    if not lines:
+        return []
+    return [
+        "## このシーンで起きる変化(展開を通じて場面の中で至る結果)",
+        "\n".join(lines),
+        "",
+    ]
 
 
 def _cast_profiles(store: Store, cast: list[str]) -> str:
@@ -142,8 +237,9 @@ def fixed_rules(pov: bool) -> list[str]:
         "厳守事項:",
         "- シーンに書かれている出来事以外を発生させない(新しい事件・移動・関係の変化を起こさない)",
         "- 許されるのは描写・内面・会話の肉付けのみ",
-        "- 「状態」にない情報を登場人物に知らせない"
-        + ("(視点キャラが知らないことは地の文にも書かない)" if pov else ""),
+        "- 「シーン開始時点の状態」と「このシーンで起きる変化」にない情報を登場人物に知らせない"
+        + ("(視点キャラが知らないことは地の文にも書かない)" if pov else "")
+        + "。「このシーンで起きる変化」は場面が始まる時点ではまだ起きていないので、冒頭から変化後の知識や態度を先取りせず、ビートの展開に沿って変化を描く",
         "- 直前シーンの末尾から自然に接続する(あらすじの繰り返しをしない)。"
         "ただし「前のシーンからの経過」に時間が経っていると書かれているときは、直前の続きにせず、その時間が経ったところから書き始める",
         "- 見出し・注釈・メタ情報は書かず、本文のみを出力する",
@@ -185,14 +281,17 @@ def build_render_messages(
     )
     place_name = store.place_name(store.effective_location(node["id"])[0])
     move = story_clock.transition(store, node)
+    before_state = store.state_before(node["id"])
+    after_state = store.get_state(node["id"])
     user_parts = [
         "## 登場人物",
         _cast_profiles(store, node["cast"]),
         "",
         *_place_block(store, node["id"]),
-        "## 状態(このシーン適用後)",
-        _state_summary(store, node["id"], node["cast"], pov_char),
+        "## シーン開始時点の状態",
+        _state_summary(store, before_state, node["cast"], pov_char),
         "",
+        *_scene_changes_block(store, node, before_state, after_state, node["cast"], pov_char),
         "## このシーンのビート",
         f"タイトル: {node['title'] or '(無題)'}",
         f"場所: {place_name or '不明'}",

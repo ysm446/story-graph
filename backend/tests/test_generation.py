@@ -365,3 +365,30 @@ def test_generate_rejects_parent_and_after_together(store):
         store, "http://fake", "続き", parent_id=n["id"], after_id=n["id"]
     ))
     assert any("同時に指定" in str(e.get("error", "")) for e in events)
+
+
+def test_generation_and_extraction_include_relationship_labels(store, monkeypatch):
+    """生成とイベント抽出の両方で、関係値だけでなく温度感と言葉のラベルがプロンプトに渡る。"""
+    n1 = store.append_node({"beat": "契約", "cast": ["aya", "ken"]}, [
+        {"type": "relationship_update", "payload": {
+            "char": "aya", "target": "ken", "delta": -0.25, "label": "犯人と疑う", "reason": "証言の矛盾",
+        }},
+    ])
+    n2 = store.append_node({"beat": "尾行", "cast": ["aya", "ken"]})
+    sent_prompts: list[str] = []
+
+    async def fake_gen(messages, **kwargs):
+        sent_prompts.append(messages[1]["content"])
+        return _valid_result()
+
+    monkeypatch.setattr(llm_mod, "chat_json", fake_gen)
+    collect_sse(generation.generate_beat_stream(store, "http://fake", None))
+    assert "aya → ken: やや警戒「犯人と疑う」(-0.25)" in sent_prompts[-1]
+
+    async def fake_extract(messages, **kwargs):
+        sent_prompts.append(messages[1]["content"])
+        return {"events": []}
+
+    monkeypatch.setattr(llm_mod, "chat_json", fake_extract)
+    asyncio.run(generation.extract_events(store, "http://fake", n2["id"]))
+    assert "aya → ken: やや警戒「犯人と疑う」(-0.25)" in sent_prompts[-1]

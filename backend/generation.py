@@ -18,6 +18,8 @@ import json
 from typing import Any, AsyncIterator
 
 import db
+import fold as fold_mod
+from fold import format_relationship
 import llm
 import retrieval
 import story_clock
@@ -169,7 +171,7 @@ def _format_state(state: dict[str, Any] | None) -> str:
         if facts:
             lines.append(f"{char_id}: {facts}")
         for target, rel in cs["relationships"].items():
-            lines.append(f"{char_id} → {target}: {rel['score']:+.2f}")
+            lines.append(f"{char_id} → {target}: {format_relationship(rel)}")
     return "\n".join(lines) or "(まだ状態がない)"
 
 
@@ -234,7 +236,13 @@ def _format_retrieved_memories(
         if not char_state or not char_state["memories"]:
             continue
         hits = retrieval.search_memories(
-            store.conn, query, set(char_state["memories"]), current_order, top_k=5, half_life=half_life
+            store.conn,
+            query,
+            set(char_state["memories"]),
+            current_order,
+            top_k=5,
+            half_life=half_life,
+            path=path,
         )
         for hit in hits:
             lines.append(f"- {char_id}: {hit['content']}")
@@ -393,7 +401,16 @@ def _build_messages(store: Store, instruction: str | None, path: list[str],
     ]
 
 
-# ---- ビート生成 ------------------------------------------------------
+def _incoming_state(store: Store, anchor_id: str | None, path: list[str]) -> dict[str, Any] | None:
+    """新しく作るシーンの直前の状態。章の出口(まとめ境界)の直後に続く場合はまとめも反映する。"""
+    if not path:
+        return None
+    if anchor_id is not None:
+        state = store.get_state(anchor_id)
+        digest = store._digest_by_tail().get(anchor_id)
+        return fold_mod.fold(state, digest) if digest else state
+    ending = store.active_ending()
+    return store.state_before(ending) if ending else store.get_state(path[-1])
 
 _sse = llm.sse
 
@@ -477,7 +494,7 @@ async def _generate_beat_impl(
     next_scene = next_scene_after(store, after_id) if after_id else None
     schema = beat_schema(char_ids, sorted(store.known_place_ids()))
     # 状態の導出は道の長さぶん DB を読むので 1 回だけ求め、プロンプトと検証で使い回す
-    state_before = store.get_state(path[-1]) if path else None
+    state_before = _incoming_state(store, parent_id or after_id, path)
     messages = _build_messages(
         store, instruction, path, state_before, branching=parent_id is not None, next_scene=next_scene
     )
@@ -858,7 +875,7 @@ async def extract_events(
         raise KeyError(f"node not found: {node_id}")
     char_ids = sorted(store.known_char_ids())
     parent_id = store.parent_of(node_id)
-    state_text = _format_state(store.get_state(parent_id) if parent_id else None)
+    state_text = _format_state(store.state_before(node_id) if parent_id else None)
 
     messages = [
         {"role": "system", "content": EXTRACTION_PROMPT},
