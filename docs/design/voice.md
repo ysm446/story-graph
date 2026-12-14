@@ -1,7 +1,7 @@
 # 音声読み上げ(TTS 連携)— 朗読台本と差し替え可能なエンジン
 
 作成日時: 2026-09-28 19:58
-更新日時: 2026-11-25 00:30
+更新日時: 2026-12-15 04:22
 
 ローカルの TTS で清書(鑑賞モードの散文)を読み上げる仕組みの設計メモ。2026-09-28 のユーザー発案。
 最初のエンジンは [Irodori-TTS](https://github.com/Aratako/Irodori-TTS)(Aratako、MIT)とするが、
@@ -38,15 +38,16 @@ assets/audio/<hash>.opus                                ← キャッシュ。�
 リポジトリ直下の `tts_engines/` に、エンジン 1 つにつき 1 ファイルの JSON を置く
 (`workflows/*.json` と同じ考え方で、コードに直書きしない)。
 
-実物は [tts_engines/irodori.json](../../tts_engines/irodori.json)。
+実物は [tts_engines/irodori.json](../../tts_engines/irodori.json)(Irodori-TTS v4)と
+[tts_engines/irodori-v5.json](../../tts_engines/irodori-v5.json)(v5。§2.1)。下は v4 の定義。
 
 ```json
 {
   "id": "irodori",
-  "label": "Irodori-TTS",
+  "label": "Irodori-TTS v4",
   "install": {
     "git": "https://github.com/Aratako/Irodori-TTS-Server.git",
-    "ref": "main",
+    "commit": "61012c760f22f7b4a6c21c5c5f8f9e148120b6f9",
     "setup": [["{uv}", "sync", "--extra", "cu128"]]
   },
   "launch": {
@@ -69,11 +70,11 @@ assets/audio/<hash>.opus                                ← キャッシュ。�
 
 | 欄 | 意味 |
 |---|---|
-| `install` | `runtime/tts/<id>/` への導入手順。`git` を clone し、`setup` のコマンドを順に実行する。`{uv}` `{install_dir}` を埋める |
+| `install` | `runtime/tts/<id>/` への導入手順。`git` を clone し、`setup` のコマンドを順に実行する。`{uv}` `{install_dir}` を埋める。`commit`(40 桁)があればそのコミットに固定する(無ければ `ref` のブランチ・タグの先頭)。**上流の main は追わない**(§2.1) |
 | `launch` | 起動コマンドと環境変数。`{uv}` `{host}` `{port}` `{models_dir}` `{install_dir}` を埋める |
 | `startup_timeout_sec` | ヘルスチェックを待つ上限。初回はモデルの取得を含むので長めにする |
 | `request` | `/v1/audio/speech` の body の土台。`extra_body` はエンジン固有パラメータの置き場で、そのまま重ねる |
-| `voice` | 声の指定方法(§5)。`modes` を UI が見て入力欄を出し分け、`*_body` を声の値で埋めて body に重ねる |
+| `voice` | 声の指定方法(§5)。`modes` を UI が見て入力欄を出し分け、`*_body` を声の値で埋めて body に重ねる。`caption_with_reference_body` があるエンジンでは、参照音声も送るときの説明を `caption_body` の代わりにこの形で送る(空の `{}` なら説明を送らない) |
 | `style_map` | 台本の感情タグを、そのエンジンの表現に変換する関数名(§4.3)。`none` ならタグを捨てて読むだけ |
 | `effects` | 効果音の行(`effect`)の送り方。`{text}` は台本の文。無い効果音は鳴らさず間にする |
 
@@ -84,7 +85,42 @@ assets/audio/<hash>.opus                                ← キャッシュ。�
 
 - **新しいエンジンを足すときは、JSON を 1 つ置き、必要なら `style_map` を 1 つ書くだけ**にする。
   OpenAI 互換の口を持たないエンジンは、互換ラッパー(薄い FastAPI)を同じ `runtime/tts/<id>/` に置いて包む。
-- 使うエンジンは設定 `tts_engine`(既定 `irodori`)で選ぶ。
+- 使うエンジンは設定 `tts_engine`(既定 `irodori`)で選ぶ。定義が 2 つ以上あると、設定 →「音声読み上げ」に
+  エンジンの選択欄が出る。
+
+### 2.1 Irodori-TTS v5(`irodori-v5`。2026-12-15)
+
+Irodori-TTS-Server の main は 2026-12-07 から **v5 専用**になり、v4 以前のモデルは v5 対応前のサーバーでしか
+動かない。リクエストの書式も変わったので、**v4(`irodori`)を残したまま、v5 を別エンジンとして並べた**。
+聞き比べて良ければ既定(`tts.DEFAULT_ENGINE`)を v5 に替え、v4 は要らなくなってから消す。
+
+| | v4(`irodori`) | v5(`irodori-v5`) |
+|---|---|---|
+| サーバーのコミット | `61012c7`(2026-09-13。v5 対応の前) | `274f55f`(2026-12-10) |
+| モデル | Irodori-TTS-v4-Small(0.8B) | Irodori-TTS-v5-Small(約 1.19B) |
+| 既定のポート | 8088 | 8089 |
+| 声の説明 | `irodori.caption` | `irodori.voice_caption`(誰が話すか)。`caption` を送るとエラー |
+| 参照音声と説明 | 併用できる | `voice_caption` は併用不可。説明は `irodori.style_caption`(どう話すか)として送る |
+| 演技の指定 | 文頭の絵文字(`irodori_emoji`) | 英語のタグ(`irodori_tags`。§4.3) |
+
+- **どちらもコミットを固定する。** 以前の `ref: main` のままだと、入れ直したときに v5 専用のサーバーが入り、
+  v4 の書式(`caption`・絵文字)が通らなくなる。新しい版に上げるときは、定義の `commit` を書き換えて入れ直す。
+- **既定のポートを分ける。** v4 のサーバー(このアプリが起こしたもの、または story-graph-voice-chat が
+  起こしたもの)が 8088 で応答しているときに、それを v5 と取り違えないため。同じ URL を指した場合でも、
+  このアプリが起こした別のエンジンは止めてから起こし直す(`TtsManager.ensure_running`)。
+  **設定 `tts_base_url` は全エンジン共通**なので、手で書いてあるとどちらのエンジンもその URL を見る
+  (外で起こしたサーバーの版までは見分けない)。エンジンを切り替えるときは空にしておく。
+- **声は作り直しになる。** 説明と seed だけで作った声は、同じ値でも v5 では別の声になる。参照音声で固定した
+  声は wav をそのまま渡すので引き継げる。追加パラメータ(`tts_extra_body`・声の `params`)に v4 だけの欄
+  (`cfg_scale_caption`・`cfg_scale` など)があると v5 はエラーにする。
+- モデルの置き場(`<models_dir>/hf-cache`)は v4 と共用する。音声コーデック(Semantic-DACVAE-Japanese-32dim)は同じもの。
+- **実測(2026-12-15、RTX PRO 5000 48GB、別ポートで起動して `build_request` の body を合成)**:
+  - インストール: 325 秒(`runtime/tts/irodori-v5/`)。初回の起動: 522 秒(モデル 4.5GB の取得を含む)
+  - 合成: 20〜30 字の行で 1.1〜2.0 秒(v4 と同じくらい)。wav / opus とも返る。参照音声 + `style_caption` も通る
+  - サーバーは `caption` と、`voice_caption` + 参照音声の組を HTTP 400 で断る(定義の書き分けが要る理由)
+  - VRAM は測れていない(計測中にほかのアプリが GPU を使いはじめた)。**声の質・タグの効き方は耳で確かめていない**
+- 音声のキャッシュの鍵にはエンジン ID が入るので、エンジンを切り替えると合成し直しになり、
+  使わなくなった側の音声は掃除で消える(§6)。
 
 ## 3. プロセスと配置(ComfyUI と同じ作法)
 
@@ -219,7 +255,8 @@ CREATE TABLE IF NOT EXISTS voice_scripts(
 
 ```python
 STYLE_MAPS = {
-    "irodori_emoji": irodori_emoji,   # (line) -> (text, extra_body)
+    "irodori_emoji": irodori_emoji,   # (line) -> (text, extra_body)。Irodori v4
+    "irodori_tags": irodori_tags,     # Irodori v5
     "none": lambda line: (line["text"], {}),
 }
 ```
@@ -238,6 +275,31 @@ STYLE_MAPS = {
 
   `intensity` が 0.8 以上なら同じ絵文字を 2 つ重ねる(重ねると効果が強まる仕様)。
   感情が無い地の文(`kind: narration`)には 📖(ナレーション)を付ける。どれも実測で調整する。
+
+- `irodori_tags`(v5。2026-12-15)は感情タグを v5 の**英語のタグ**に写す。v5 は絵文字を制御に使わなくなり、
+  文の中に、読み方のタグ `[...]`(次の読み方のタグまで効く。自由な英語)と、範囲のタグ
+  (`<whisper>` `<forceful>` `<soft>` `<slow>` `<fast>` `<emphasis>` `<stress>` の 7 つ)を書く。
+  語は上流の `docs/tags.csv` でよく使われるもの(tier 1)と `docs/tag_examples.md` の書き方から選んだ。
+
+  | 感情 | ふつう | 強い(`intensity` 0.8 以上) |
+  |---|---|---|
+  | joy | `[cheerful, bright]` | `[cheerful and energetic]` |
+  | sad | `[sorrowful, subdued]` | `[sorrowful, trembling]` |
+  | anger | `[angry, stern]` | `<forceful>[furious]…</forceful>` |
+  | fear | `[fearful, nervous]` | `[fearful, trembling]` |
+  | surprise | `[startled, breathy]` | `[shocked, startled]` |
+  | whisper | `<whisper>[hushed, breathy]…</whisper>` | 同じ |
+  | shout | `[shouting]` | `<forceful>[shouting]…</forceful>` |
+  | laugh | `[amused, smiling tone]` | `[laughing through speech]` |
+  | cry | `[tearful, trembling]` | `[tearful, sobbing]` |
+  | neutral | 地の文は `[calm, measured narration]`、台詞は何も付けない | — |
+
+  - タグは 1 行に 1 つ、行の頭に付ける(上流の例も、行の頭に 2〜3 語の読み方のタグ 1 つが基本)。
+    息や笑い声などの「音のタグ」(`[sharp gasp]` など)は付けない(台本に音の指定が無いため)。
+  - **本文の半角の `[` `]` `<` `>` は全角にして渡す。** そのままだとタグとして読まれてしまう。
+    絵文字と同じく、変換した文は送る直前に作って捨てる。
+  - 効果音(`effects`)は v5 の定義に書いていない(いまは台本が効果音の行を作らない。§4.4)。
+  - 対応表は耳で確かめていない。聞き比べて調整する。
 
 ### 4.4 作り方
 
@@ -496,7 +558,7 @@ CREATE TABLE IF NOT EXISTS voice_profiles(
 
 | キー | 既定 | 意味 |
 |---|---|---|
-| `tts_engine` | `irodori` | 使うエンジン(`tts_engines/<id>.json`) |
+| `tts_engine` | `irodori` | 使うエンジン(`tts_engines/<id>.json`)。`irodori`(v4)か `irodori-v5` |
 | `tts_base_url` | エンジンの `default_port` から | 起動済みサーバーの URL。応答すればそれを使う |
 | `tts_models_dir` | `D:\ai-models\tts`(無ければ空) | モデルの置き場 |
 | `tts_server_dir_<engine>` | 空(= `runtime/tts/<engine>/`) | サーバー本体の置き場(エンジンごと。アプリ単位の設定)。指した先はアプリから消さない |
@@ -516,7 +578,9 @@ CREATE TABLE IF NOT EXISTS voice_profiles(
    語り手 1 声での読み上げ、音声キャッシュ。ここで**合成の待ち時間と品質を実測**し、続けるかを判断する。
 2. **台本の LLM 化**: 話者の判定と感情タグ、台本の編集 UI。
 3. **声の割り当て**(2026-09-28 済): `voice_profiles`、キャラごとの声、参照音声の取り込み、声の説明の下書き。
-4. **2 つ目のエンジン**: 差し替えの仕組みが本当に効くかを、別エンジンを 1 つ足して確かめる。
+4. **2 つ目のエンジン**(2026-12-15): Irodori-TTS v5 を `irodori-v5` として足した(§2.1)。足したのは定義 JSON 1 つと
+   `style_map` 1 つで、ほかに要ったのは「参照音声があるときの説明の送り方」(`caption_with_reference_body`)と
+   インストールのコミット固定だけだった。
 
 ## 9. 未決事項
 

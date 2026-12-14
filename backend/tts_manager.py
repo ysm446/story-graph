@@ -77,10 +77,19 @@ class TtsManager:
         running = self.proc is not None and self.proc.poll() is None
         return {"spawned": running, "spawned_engine": self.engine_id if running else None}
 
+    def _spawned_other(self, engine_id: str) -> bool:
+        return self.proc is not None and self.proc.poll() is None and self.engine_id != engine_id
+
     async def ensure_running(self, settings: dict[str, str]) -> str:
         engine = tts.get_engine(tts.resolve_engine_id(settings))
         base_url = tts.resolve_base_url(settings, engine)
         health_path = engine.get("health_path", "/health")
+        if self._spawned_other(engine["id"]):
+            # 自分が起こした別のエンジンが同じ URL で応答していると、それをいまのエンジンと取り違える
+            # (Irodori の v4 と v5 のように口は同じでも書式が違う)。先に止めてから起こし直す
+            async with self._lock:
+                if self._spawned_other(engine["id"]):
+                    await self.stop_async()
         if await tts.health(base_url, health_path):
             return base_url
         async with self._lock:

@@ -4,8 +4,8 @@
 
 - 置き場は既定で runtime/tts/<engine>/ 。設定 tts_server_dir_<engine> で別の場所を指せる
   (モデルの tts_models_dir と同じ考え方。ほかのアプリと共用する実行環境を指すため)。
-  エンジン定義(tts_engines/<id>.json)の install.git を clone し、install.setup のコマンド
-  (uv sync など)をその場で順に実行する
+  エンジン定義(tts_engines/<id>.json)の install.git を clone し(install.commit があればその
+  コミットに固定)、install.setup のコマンド(uv sync など)をその場で順に実行する
 - **設定で指した外の置き場は、アプリからは消さない**(共用のフォルダを黙って消さないため)。
   アンインストールは断り、インストールは空のフォルダ(または無いフォルダ)にだけ入れる。
   外すときは設定を空に戻す(フォルダは残る)
@@ -257,11 +257,22 @@ async def install(engine: dict[str, Any], settings: dict[str, str] | None = None
             raise RuntimeError("uv をインストールしましたが見つかりません")
 
     yield {"phase": "step", "label": f"{repo} を取得しています"}
-    cmd = [git, "clone", "--depth", "1"]
-    if spec.get("ref"):
-        cmd += ["--branch", spec["ref"]]
-    async for line in run_streaming(cmd + [repo, str(dest)]):
-        yield {"phase": "log", "line": line}
+    commit = spec.get("commit")
+    if commit:
+        # コミットを固定する(上流の main が別のモデル専用に変わっても、定義と合う版を入れるため)。
+        # --branch はコミットを指せないので、中身を取り出さずに clone してからそのコミットへ切り替える
+        steps = [
+            [git, "clone", "--no-checkout", "--filter=blob:none", repo, str(dest)],
+            [git, "-C", str(dest), "checkout", "--detach", commit],
+        ]
+    else:
+        cmd = [git, "clone", "--depth", "1"]
+        if spec.get("ref"):
+            cmd += ["--branch", spec["ref"]]
+        steps = [cmd + [repo, str(dest)]]
+    for cmd in steps:
+        async for line in run_streaming(cmd):
+            yield {"phase": "log", "line": line}
 
     values = {"uv": uv, "install_dir": str(dest)}
     # uv は既定だと PC にある任意の Python(ほかのアプリが同梱しているものまで)を拾う。
@@ -276,7 +287,7 @@ async def install(engine: dict[str, Any], settings: dict[str, str] | None = None
     marker = {
         "engine": engine["id"],
         "repo": repo,
-        "ref": spec.get("ref"),
+        "ref": commit or spec.get("ref"),
         "commit": await asyncio.to_thread(_git_head, git, dest),
         "installed_at": time.strftime("%Y-%m-%d %H:%M"),
     }

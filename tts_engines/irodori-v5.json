@@ -1,0 +1,35 @@
+{
+  "id": "irodori-v5",
+  "label": "Irodori-TTS v5",
+  "description": "Aratako/Irodori-TTS v5-Small(MIT)。声の説明(voice_caption)と話し方の説明(style_caption)が分かれ、演技指定は絵文字ではなく英語のタグ。v4 とはサーバーの版も書式も違うので別エンジンとして並べる",
+  "install": {
+    "git": "https://github.com/Aratako/Irodori-TTS-Server.git",
+    "commit": "274f55f8db3b127b902387a76999efd7006f9f0d",
+    "setup": [["{uv}", "sync", "--extra", "cu128"]]
+  },
+  "launch": {
+    "cmd": ["{uv}", "run", "--no-sync", "python", "-m", "irodori_openai_tts", "--host", "{host}", "--port", "{port}"],
+    "env": {
+      "HF_HOME": "{models_dir}/hf-cache",
+      "IRODORI_HF_CHECKPOINT": "Aratako/Irodori-TTS-v5-Small",
+      "IRODORI_PRELOAD": "true"
+    }
+  },
+  "default_port": 8089,
+  "health_path": "/health",
+  "startup_timeout_sec": 900,
+  "request": {
+    "model": "irodori-tts",
+    "response_format": "opus",
+    "voice": "none",
+    "extra_body": {}
+  },
+  "voice": {
+    "modes": ["caption", "reference"],
+    "caption_body": { "irodori": { "voice_caption": "{caption}" } },
+    "caption_with_reference_body": { "irodori": { "style_caption": "{caption}" } },
+    "reference_body": { "irodori": { "ref_wavs": "{ref_paths}" } },
+    "seed_body": { "irodori": { "seed": "{seed}" } }
+  },
+  "style_map": "irodori_tags"
+}

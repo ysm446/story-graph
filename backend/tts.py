@@ -154,12 +154,49 @@ def irodori_emoji(line: dict[str, Any]) -> tuple[str, dict[str, Any]]:
     return f"{mark}{text}", {}
 
 
+# Irodori-TTS v5 のタグ(docs/inference.md「Tags」、docs/tag_examples.md)。v5 は絵文字での指定をやめ、
+# 文の中に英語のタグを書く: 読み方のタグ [...](次の読み方のタグまで効く)と、範囲のタグ <whisper>…</whisper> など。
+# (ふつう, 強い(intensity 0.8 以上))の組。語は上流の tags.csv でよく使われるもの(tier 1)から選んだ
+_IRODORI_TAGS = {
+    "joy": ("[cheerful, bright]", "[cheerful and energetic]"),
+    "sad": ("[sorrowful, subdued]", "[sorrowful, trembling]"),
+    "anger": ("[angry, stern]", "[furious]"),
+    "fear": ("[fearful, nervous]", "[fearful, trembling]"),
+    "surprise": ("[startled, breathy]", "[shocked, startled]"),
+    "whisper": ("[hushed, breathy]", "[hushed, breathy]"),
+    "shout": ("[shouting]", "[shouting]"),
+    "laugh": ("[amused, smiling tone]", "[laughing through speech]"),
+    "cry": ("[tearful, trembling]", "[tearful, sobbing]"),
+}
+_IRODORI_TAG_NARRATION = "[calm, measured narration]"
+# 文をまるごと包む範囲のタグ: (感情, 強いときだけか) → タグ名
+_IRODORI_SCOPES = {"whisper": ("whisper", False), "shout": ("forceful", True), "anger": ("forceful", True)}
+# 本文の半角の [ ] < > はタグとして読まれてしまうので、全角にして渡す(台本・清書は変えない)
+_TAG_CHARS = str.maketrans({"[": "［", "]": "］", "<": "＜", ">": "＞"})
+
+
+def irodori_tags(line: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+    text = str(line["text"]).translate(_TAG_CHARS)
+    emotion = line.get("emotion") or "neutral"
+    strong = float(line.get("intensity") or 0.5) >= 0.8
+    tags = _IRODORI_TAGS.get(emotion)
+    if tags is None:
+        # 感情なし(未知の語も同じ)。地の文は「ナレーション」の読み方に寄せ、台詞は何も付けない
+        return (f"{_IRODORI_TAG_NARRATION}{text}" if line.get("kind") == "narration" else text), {}
+    text = f"{tags[1] if strong else tags[0]}{text}"
+    scope = _IRODORI_SCOPES.get(emotion)
+    if scope and (strong or not scope[1]):
+        text = f"<{scope[0]}>{text}</{scope[0]}>"
+    return text, {}
+
+
 def plain(line: dict[str, Any]) -> tuple[str, dict[str, Any]]:
     return line["text"], {}
 
 
 STYLE_MAPS: dict[str, Callable[[dict[str, Any]], tuple[str, dict[str, Any]]]] = {
     "irodori_emoji": irodori_emoji,
+    "irodori_tags": irodori_tags,
     "none": plain,
 }
 
@@ -202,9 +239,13 @@ def build_request(
         "seed": voice.get("seed"),
     }
     modes = spec.get("modes") or []
+    use_refs = "reference" in modes and bool(values["ref_paths"])
     if "caption" in modes and values["caption"]:
-        body = deep_merge(body, fill(spec.get("caption_body") or {}, values) or {})
-    if "reference" in modes and values["ref_paths"]:
+        # 参照音声と一緒に送るときの説明の書き方が別にあるエンジンは、そちらを使う
+        # (Irodori v5 は声の説明 voice_caption を参照音声と併用できないので、話し方の説明 style_caption として送る)
+        key = "caption_with_reference_body" if use_refs and "caption_with_reference_body" in spec else "caption_body"
+        body = deep_merge(body, fill(spec.get(key) or {}, values) or {})
+    if use_refs:
         body = deep_merge(body, fill(spec.get("reference_body") or {}, values) or {})
     if values["seed"] is not None:
         body = deep_merge(body, fill(spec.get("seed_body") or {}, values) or {})

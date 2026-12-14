@@ -95,3 +95,44 @@ def test_install_refuses_non_empty_external_dir(runtime, tmp_path, monkeypatch):
     with pytest.raises(RuntimeError, match="中身がある"):
         asyncio.run(run())
     assert (shared / "server.py").exists() and (shared / inst.MARKER_NAME).exists()
+
+
+def _run_install(engine, monkeypatch, tmp_path):
+    """git / uv を実行せず、install が流すコマンドだけを記録する。"""
+    calls = []
+
+    async def fake_run(cmd, cwd=None, env=None):
+        calls.append([str(a) for a in cmd])
+        if cmd[1] == "clone":
+            (tmp_path / "runtime" / "tts" / engine["id"]).mkdir(parents=True, exist_ok=True)
+        return
+        yield  # async generator にする
+
+    monkeypatch.setattr(inst.shutil, "which", lambda name: "git" if name == "git" else "uv")
+    monkeypatch.setattr(inst, "run_streaming", fake_run)
+    monkeypatch.setattr(inst, "_git_head", lambda git, path: "abc1234")
+
+    async def run():
+        return [ev async for ev in inst.install(engine, {})]
+
+    events = asyncio.run(run())
+    return calls, events
+
+
+def test_install_pins_commit(runtime, tmp_path, monkeypatch):
+    sha = "61012c760f22f7b4a6c21c5c5f8f9e148120b6f9"
+    engine = {"id": "pinned", "install": {"git": "https://example.invalid/x.git", "commit": sha}}
+    calls, events = _run_install(engine, monkeypatch, tmp_path)
+    dest = str(runtime / "tts" / "pinned")
+    # --branch はコミットを指せないので、取り出さずに clone してからコミットへ切り替える
+    assert calls[0][:2] == ["git", "clone"] and "--no-checkout" in calls[0] and "--branch" not in calls[0]
+    assert calls[1] == ["git", "-C", dest, "checkout", "--detach", sha]
+    assert events[-1]["phase"] == "done"
+    marker = json.loads((runtime / "tts" / "pinned" / inst.MARKER_NAME).read_text(encoding="utf-8"))
+    assert marker["ref"] == sha and marker["commit"] == "abc1234"
+
+
+def test_install_without_commit_clones_branch(runtime, tmp_path, monkeypatch):
+    engine = {"id": "floating", "install": {"git": "https://example.invalid/x.git", "ref": "main"}}
+    calls, _ = _run_install(engine, monkeypatch, tmp_path)
+    assert calls == [["git", "clone", "--depth", "1", "--branch", "main", "https://example.invalid/x.git", str(runtime / "tts" / "floating")]]

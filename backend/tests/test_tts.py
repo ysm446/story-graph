@@ -73,6 +73,108 @@ def test_irodori_emoji_style_map():
     assert tts.irodori_emoji({"text": "え?", "emotion": "unknown", "kind": "dialogue"})[0] == "え?"
 
 
+# ---- Irodori v5(別エンジン irodori-v5。絵文字ではなくタグ、説明は voice / style に分かれる) ----
+
+def test_irodori_engines_are_pinned_and_separate():
+    v4, v5 = tts.get_engine("irodori"), tts.get_engine("irodori-v5")
+    # 上流の main は 2026-12-07 から v5 専用。どちらもコミットを固定し、main を追わない
+    assert len(v4["install"]["commit"]) == 40 and len(v5["install"]["commit"]) == 40
+    assert v4["install"]["commit"] != v5["install"]["commit"]
+    assert "ref" not in v4["install"] and "ref" not in v5["install"]
+    assert v5["style_map"] in tts.STYLE_MAPS
+    # 同時に動いていても取り違えないよう、既定のポートを分ける
+    assert v4["default_port"] != v5["default_port"]
+    assert tts.DEFAULT_ENGINE == "irodori"
+
+
+def test_irodori_v5_caption_becomes_voice_caption():
+    engine = tts.get_engine("irodori-v5")
+    line = {"text": "こんにちは。", "kind": "dialogue", "emotion": "neutral"}
+    body = tts.build_request(engine, line, {"caption": "落ち着いた女性の声", "ref_paths": [], "seed": 5})
+    assert body["input"] == "こんにちは。"
+    assert body["irodori"] == {"voice_caption": "落ち着いた女性の声", "seed": 5}  # v5 は caption を受け付けない
+
+
+def test_irodori_v5_caption_with_reference_becomes_style_caption():
+    engine = tts.get_engine("irodori-v5")
+    line = {"text": "はい。", "kind": "dialogue"}
+    voice_ = {"caption": "ゆっくり丁寧に話す", "ref_paths": [r"D:\voices\a.wav"], "seed": 1}
+    body = tts.build_request(engine, line, voice_)
+    # voice_caption は参照音声と併用できない。声質は参照音声、話し方は説明(style_caption)
+    assert body["irodori"] == {"style_caption": "ゆっくり丁寧に話す", "ref_wavs": [r"D:\voices\a.wav"], "seed": 1}
+    # 説明が無ければ参照音声だけ
+    assert "style_caption" not in tts.build_request(engine, line, {**voice_, "caption": ""})["irodori"]
+    # v4 は従来どおり caption を参照音声と一緒に送る
+    v4 = tts.build_request(tts.get_engine("irodori"), line, voice_)
+    assert v4["irodori"]["caption"] == "ゆっくり丁寧に話す" and v4["irodori"]["ref_wavs"]
+
+
+def test_irodori_tags_style_map():
+    f = lambda line: tts.irodori_tags(line)[0]  # noqa: E731
+    assert f({"text": "やった!", "emotion": "joy"}) == "[cheerful, bright]やった!"
+    assert f({"text": "やった!", "emotion": "joy", "intensity": 0.9}) == "[cheerful and energetic]やった!"
+    assert f({"text": "雨だった。", "kind": "narration"}) == "[calm, measured narration]雨だった。"
+    assert f({"text": "え?", "emotion": "unknown", "kind": "dialogue"}) == "え?"
+    # ささやきは常に、叫び・怒りは強いときだけ、文をまるごと範囲のタグで包む
+    assert f({"text": "ねえ。", "emotion": "whisper"}) == "<whisper>[hushed, breathy]ねえ。</whisper>"
+    assert f({"text": "行け!", "emotion": "shout"}) == "[shouting]行け!"
+    assert f({"text": "行け!", "emotion": "shout", "intensity": 0.8}) == "<forceful>[shouting]行け!</forceful>"
+    assert f({"text": "黙れ。", "emotion": "anger", "intensity": 1}) == "<forceful>[furious]黙れ。</forceful>"
+    # どの感情にもタグがある(neutral 以外)
+    assert set(tts._IRODORI_TAGS) == set(tts.EMOTIONS) - {"neutral"}
+
+
+def test_irodori_tags_neutralizes_tag_characters_in_text():
+    # 本文の半角の [ ] < > はタグとして解釈されるので、全角にして渡す
+    text, _ = tts.irodori_tags({"text": "[注]a<b>c", "kind": "dialogue"})
+    assert text == "［注］a＜b＞c"
+    text, _ = tts.irodori_tags({"text": "<b>", "emotion": "whisper"})
+    assert text == "<whisper>[hushed, breathy]＜b＞</whisper>"
+
+
+def test_ensure_running_stops_other_spawned_engine_on_same_url(monkeypatch):
+    """自分が起こした別のエンジンが同じ URL で応答していても、それを使い回さない(v4 に v5 の書式を送らない)。"""
+    mgr = tts_manager.TtsManager()
+
+    class FakeProc:
+        def poll(self):
+            return None
+
+    mgr.proc, mgr.engine_id = FakeProc(), "irodori"
+    events = []
+
+    async def fake_health(base_url, path="/health", timeout=2.0):
+        return mgr.proc is not None  # 動いているあいだは同じ URL が応答する
+
+    async def fake_start(engine, settings):
+        events.append(("start", engine["id"]))
+        return "started"
+
+    monkeypatch.setattr(tts, "health", fake_health)
+    monkeypatch.setattr(tts_manager.managed_process, "kill_tree", lambda proc: events.append(("kill", proc)))
+    monkeypatch.setattr(mgr, "_start", fake_start)
+    settings = {"tts_engine": "irodori-v5", "tts_base_url": "http://127.0.0.1:8088"}
+    assert asyncio.run(mgr.ensure_running(settings)) == "started"
+    assert [e[0] for e in events] == ["kill", "start"] and events[1][1] == "irodori-v5"
+
+
+def test_ensure_running_keeps_same_engine(monkeypatch):
+    mgr = tts_manager.TtsManager()
+
+    class FakeProc:
+        def poll(self):
+            return None
+
+    mgr.proc, mgr.engine_id = FakeProc(), "irodori"
+
+    async def fake_health(base_url, path="/health", timeout=2.0):
+        return True
+
+    monkeypatch.setattr(tts, "health", fake_health)
+    monkeypatch.setattr(tts_manager.managed_process, "kill_tree", lambda proc: pytest.fail("止めてはいけない"))
+    assert asyncio.run(mgr.ensure_running({"tts_engine": "irodori"})) == "http://127.0.0.1:8088"
+
+
 def test_launch_spec_fills_port_and_models_dir(tmp_path):
     engine = tts.get_engine("irodori")
     settings = {"tts_base_url": "http://127.0.0.1:9123", "tts_models_dir": str(tmp_path)}
