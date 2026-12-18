@@ -1,7 +1,7 @@
 # 全体設計(アーキテクチャ)
 
 作成日時: 2026-08-09 15:30
-更新日時: 2026-11-25 00:04
+更新日時: 2026-12-19 03:24
 
 このアプリが **どう組まれているか** をまとめた入口。「何を作るか」は
 [story-graph-spec.md](../story-graph-spec.md)(仕様)と [plan/goals.md](../plan/goals.md)(目的・価値)、
@@ -25,13 +25,14 @@
 | [voice.md](voice.md) | 清書の読み上げ(朗読台本と差し替え可能な TTS エンジン)。設計のみ、未実装 |
 | [event-staleness.md](event-staleness.md) | 本文を書き替えたあとイベントを取り直していないシーンの印 |
 | [bulk-update.md](bulk-update.md) | まとめて更新(古いイベント・章のまとめ・清書を選んで順に作り直す)。イベント・まとめ・清書・台本を実装 |
-| [mcp.md](mcp.md) | 外部の LLM が MCP で制作チャットと同じ操作をする(取り込み JSON を置き換える)。設計のみ、未実装 |
+| [mcp.md](mcp.md) | 外部の LLM が MCP で制作チャットと同じ操作をする(取り込み JSON を置き換える予定)。段階 1 を実装済み |
 | [character-card.md](character-card.md) | ある時点のキャラクターを zip に書き出し、ほかのアプリへ渡す(LLM を使わない段階 1 まで実装) |
 
 ## 1. 全体像
 
 3 つのプロセスが 127.0.0.1 の中だけで完結する。外部サービスへの通信は無い
-(llama.cpp のダウンロードだけが例外)。
+(llama.cpp のダウンロードだけが例外)。作者が外部の LLM(Claude Code など)を MCP で繋いだときだけ、
+そのクライアントが読んだ内容が提供元へ送られる(アプリ自身は通信しない。[mcp.md](mcp.md) §13)。
 
 ```
 ┌── Electron main (Node) ────────────────────────────┐
@@ -150,6 +151,8 @@ llama.cpp の制約付き構造化出力 —— どれも Python 側に既存の
 | `managed_process.py` | llama-server・ComfyUI・TTS サーバーに共通する子プロセスの部品(health の確認・起動待ち・プロセスツリーの停止) | なし |
 | `installer_common.py` | 3 つの自動インストーラーに共通するフォルダ操作(容量・rename で退かしてから消す・置き換え) | なし |
 | `comfy.py` / `image_gen.py`(+ リポジトリ直下 `workflows/*.json`) | ComfyUI クライアント(ワークフロー JSON テンプレートの読み込み・実行)とキャラ参照画像・場面の挿絵の生成([image-gen.md](image-gen.md)) | llm / comfy |
+| `external_tools.py` / `external_events.py` | 外部の LLM(MCP)に出すツールの定義と実行、書きやすい形のイベント・章のまとめの検査と変換([mcp.md](mcp.md))。ローカル LLM は呼ばない | production_agent / chat_agent / store |
+| `mcp_bridge.py` | 外部のクライアントが stdio で起動する橋。sidecar とは別のプロセスで、定義は `external_tools` から読み、呼び出しは `/external/call` へ転送する | external_tools |
 | `validation.py` | ルールベース検証(cast と state の照合) | fold |
 | `snapshots.py` / `backup.py` | 時点保存と外部バックアップ | store |
 | `system_info.py` | CPU / RAM / GPU / VRAM とモデル一覧 | なし |

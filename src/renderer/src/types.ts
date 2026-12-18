@@ -95,7 +95,8 @@ export interface StoryEvent {
   node_id: string
   seq: number
   type: string
-  source: 'llm' | 'user'
+  /** llm = アプリの中の LLM、user = 作者、external = 外部の LLM(MCP) */
+  source: 'llm' | 'user' | 'external'
   payload: Record<string, unknown>
   created_at: string
 }
@@ -105,7 +106,7 @@ export interface EventInput {
   id?: string
   type: string
   payload: Record<string, unknown>
-  source?: 'llm' | 'user'
+  source?: 'llm' | 'user' | 'external'
 }
 
 export type ElapsedUnit = 'immediate' | 'same_day' | 'hour' | 'day' | 'week' | 'month' | 'year'

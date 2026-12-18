@@ -311,7 +311,9 @@ class ProductionMiddleware:
         path = scope["path"]
         # 自動配置の座標保存は内容・経路を変えないので許可する。
         position = path.endswith("/position") or path == "/layout/positions"
-        control = scope["method"] == "POST" and path in ("/production/instruction", "/production/pause")
+        # 外部の LLM(MCP)の口は読み取りも POST で届く。読み取りは制作中も通し、書き込みは
+        # 口の中で断る(external_tools.call。書き込みの間は inflight も自分で数える)
+        control = scope["method"] == "POST" and path in ("/production/instruction", "/production/pause", "/external/call")
         manual = gate.run is not None and gate.run.paused and bool(re.fullmatch(r"/(nodes(?:/[^/]+(?:/(?:insert_after|make_canon|ending|detach|normalize_chain|events|target_chars))?)?|edges|endings|groups(?:/[^/]+(?:/(?:move|duplicate|digest|route/[^/]+|nodes/[^/]+))?)?|layout/reset)", path))
         writing = scope["method"] not in ("GET", "HEAD", "OPTIONS") and not position and not control
         if writing and gate.active and not manual:
@@ -469,6 +471,8 @@ def _validate_args(store, name, args):
                                  + ", ".join(f"{c['id']}={c['name']}" for c in store.list_characters()) + ")")
         if "title" in args and not isinstance(args["title"], str):
             raise ValueError("タイトルは文字列で指定してください")
+        if "emotional_core" in args and not isinstance(args["emotional_core"], str):
+            raise ValueError("emotional_coreは文字列で指定してください")
         if "rewrite" in args and not isinstance(args["rewrite"], bool):
             raise ValueError("rewriteはtrue/falseで指定してください")
         if "location" in args and args["location"] is not None:
@@ -493,7 +497,7 @@ def _validate_args(store, name, args):
 
 
 async def apply_edit(store: Store, base_url: str, name: str, args: dict, before_commit=None, policy=None, versions=None,
-                     infer=True, extract=True):
+                     infer=True, extract=True, continuity=True, events=None, source="llm"):
     """コピーで生成・検証を済ませ、成功した本文とイベントだけを同期的に確定する。
 
     infer=False なら、新しいシーンの経過・場所の推測(infer_and_record)を呼び出し側に任せる。
@@ -502,6 +506,10 @@ async def apply_edit(store: Store, base_url: str, name: str, args: dict, before_
     extract=False なら、イベントを抜き出さずに本文だけを確定する。シーンには「イベント要更新 / 未作成」の印が付き、
     画面が作業の終わりにまとめて作り直す(generation.reextract_stale)。制作の作業はこちらを使う:
     抜き出しは 1 回 3〜10 秒かかり、書き込みのたびに次の判断を待たせていた(2026-11-14 の計測で所要時間の 3〜4 割)。
+
+    外部の LLM(MCP。docs/design/mcp.md §6)はローカル LLM を呼ばない: continuity=False で新しいシーンの前後照合を省き、
+    events(内部の type / payload の配列)を渡すと、抜き出しの代わりにそれをコピー上で検証して本文と一緒に確定する。
+    source はイベントの出どころ(制作は "llm"、外部の LLM は "external")。
     """
     if not isinstance(args, dict):
         raise ValueError("引数はオブジェクトで指定してください")
@@ -534,20 +542,21 @@ async def apply_edit(store: Store, base_url: str, name: str, args: dict, before_
         policy.check_target(original["id"])
         before = store.graph()
     elapsed = _elapsed_args(args)
-    if name == "update_scene" and all(args[k] == original.get(k) for k in ("title", "beat", "cast", "location") if k in args) \
+    if name == "update_scene" and events is None \
+            and all(args[k] == original.get(k) for k in ("title", "beat", "cast", "location", "emotional_core") if k in args) \
             and all(value == original.get(k) for k, value in elapsed.items()):
         raise ValueError("その本文はすでに反映済みです。次の作業へ進んでください")
     candidate_conn = db.connect(":memory:")
     try:
         store.conn.backup(candidate_conn)
         candidate = Store(candidate_conn)
-        data = {**{k: args[k] for k in ("title", "beat", "cast", "location") if k in args}, **elapsed}
+        data = {**{k: args[k] for k in ("title", "beat", "cast", "location", "emotional_core") if k in args}, **elapsed}
         node_id = original["id"]
         if name in CREATE_SCENE_TOOLS:
             node_id = uuid.uuid4().hex[:12]
             data["id"] = node_id
             create = node_operations.branch if name == "branch_scene" else node_operations.insert
-            create(candidate, original["id"], data, source="llm")
+            create(candidate, original["id"], data, source=source)
         elif name == "update_scene":
             node_operations.update(candidate, node_id, data)
         elif name == "delete_scene":
@@ -558,7 +567,7 @@ async def apply_edit(store: Store, base_url: str, name: str, args: dict, before_
             raise ValueError(f"unknown tool: {name}")
         if policy is not None:
             policy.check_candidate(before, candidate.graph())
-        if name in CREATE_SCENE_TOOLS:
+        if name in CREATE_SCENE_TOOLS and continuity:
             await production_continuity.check(candidate, base_url, node_id)
             if before_commit is not None:
                 before_commit()
@@ -572,8 +581,21 @@ async def apply_edit(store: Store, base_url: str, name: str, args: dict, before_
                 added_errors = set(candidate.validate(nid)) - set(store.validate(nid))
                 if added_errors:
                     raise ValueError(f"接続変更後のシーン {nid} に矛盾: " + "; ".join(sorted(added_errors)))
-        events = None
-        if extract and name not in ("delete_scene", "reconnect_scene"):
+        if name in ("delete_scene", "reconnect_scene"):
+            events = None
+        elif events is not None:
+            # 渡されたイベントをコピー上で入れて検証する(抜き出しはしない)
+            candidate.replace_events(node_id, events, source=source)
+            errors = candidate.validate(node_id)
+            if errors:
+                raise ValueError("シーンの検証に失敗: " + "; ".join(errors))
+            # 後ろのシーンに新しい矛盾を作らないか(退場させた人物が後で登場する、など)。接続変更と同じ点検
+            for nid in candidate.subtree_order(node_id):
+                added_errors = set(candidate.validate(nid)) - set(store.validate(nid)) if nid != node_id else set()
+                if added_errors:
+                    title = (candidate.get_node(nid) or {}).get("title") or nid
+                    raise ValueError(f"後ろのシーン「{title}」({nid})の検証に失敗: " + "; ".join(sorted(added_errors)))
+        elif extract:
             await generation.extract_events(candidate, base_url, node_id)
             errors = candidate.validate(node_id)
             if errors:
@@ -586,9 +608,12 @@ async def apply_edit(store: Store, base_url: str, name: str, args: dict, before_
         versions.check(store, args)
         # 最後のawaitが中断された場合はここに到達しない。ライブDBへの書き込み中はawaitしない。
         if name in CREATE_SCENE_TOOLS:
-            create(store, original["id"], data, events, source="llm")
+            create(store, original["id"], data, events, source=source)
+            if events == []:
+                # 空のイベントは保存の経路を通らない。「このシーンにイベントは無い」として印を消す
+                store.confirm_events(node_id)
         elif name == "update_scene":
-            node_operations.update(store, node_id, data, events)
+            node_operations.update(store, node_id, data, events, source=source)
         elif name == "reconnect_scene":
             connection = node_operations.reconnect(store, node_id, args["parent_id"], args["mode"])
         else:

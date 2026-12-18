@@ -440,6 +440,42 @@ store.save_chat_messages(chat['id'], [
     win.destroy()
     return
   }
+  if (process.argv.includes('--external')) {
+    // 外部の LLM(MCP。docs/design/mcp.md): 外から書き込むと 2 秒ごとの確認で画面が読み直し、設定に登録の書き方と変更の一覧が出る
+    const call = async (name, args) => {
+      const response = await fetch(base + '/external/call', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name, arguments: args }) })
+      const answer = await response.json()
+      if (!answer.ok) throw new Error(name + ': ' + answer.error)
+      return answer.result
+    }
+    await pause(2500) // 画面が最初の番号を覚えるのを待つ
+    const scene = (await (await fetch(base + '/graph')).json()).nodes.find((n) => !n.kind)
+    const actor = await call('create_character', { name: '外部キャラ', profile: '外から登録した人物', reason: '検証で人物を足す' })
+    await call('insert_scene', { after_id: scene.id, title: '外部のシーン', beat: '外部の LLM が書いた本文。', cast: [actor.entity_id], location: null, elapsed_unit: 'unset',
+      events: [{ type: 'memory', who: actor.entity_id, text: '外から書かれた記憶', importance: 0.5 }], reason: '検証でシーンを足す' })
+    for (let i = 0; i < 40; i++) { if (await js(`[...document.querySelectorAll('.react-flow__node')].some(e=>e.textContent.includes('外部のシーン'))`)) break; await pause(150) }
+    await assert(`[...document.querySelectorAll('.react-flow__node')].some(e=>e.textContent.includes('外部のシーン'))`, '外部から足したシーンが、読み直しなしでキャンバスに出る')
+    await assert(`[...document.querySelectorAll('footer [role="status"]')].some(e=>e.textContent.trim()==='外部から変更: 外部のシーン')`, 'ステータスバーに「外部から変更: シーン名」を出す')
+    writeFileSync(join(target, 'external-canvas.png'), (await win.webContents.capturePage()).toPNG())
+    await click('資料庫')
+    await pause(600)
+    await assert(`document.body.textContent.includes('外部キャラ')`, '外部から登録した人物が資料庫に出る')
+    await js(`document.querySelector('button[aria-label="設定"]').click()`)
+    await pause(400)
+    await click('外部の LLM(MCP)')
+    for (let i = 0; i < 40; i++) { if (await js(`document.querySelectorAll('pre').length >= 2`)) break; await pause(100) }
+    await assert(`(() => {const pres=[...document.querySelectorAll('pre')].map(e=>e.textContent);return pres.length===2 && pres[0].startsWith('claude mcp add story-graph -- ') && pres[0].includes('mcp_bridge.py') && pres[1].includes('"mcpServers"') && !document.body.textContent.includes('保存先:')})()`, '設定の「外部の LLM(MCP)」に、登録のコマンドと設定ファイルの書き方を出す(保存先の説明は出さない)')
+    await assert(`(() => {const rows=[...document.querySelectorAll('.settings-card .rounded-lg')].map(e=>e.textContent);return document.body.textContent.includes('外部からの直近の変更(2件)') && rows[0].includes('insert_scene') && rows[0].includes('外部のシーン') && rows[0].includes('検証でシーンを足す') && rows[1].includes('create_character')})()`, '直近の変更を新しい順に、変えたものと理由つきで並べる')
+    writeFileSync(join(target, 'external-settings.png'), (await win.webContents.capturePage()).toPNG())
+    const saved = (await (await fetch(base + '/graph')).json()).nodes.find((n) => n.title === '外部のシーン')
+    const snapshots = (await (await fetch(base + '/snapshots')).json()).snapshots
+    if (!(saved && saved.events.length === 1 && saved.events[0].source === 'external' && saved.events_status === null && snapshots.some((x) => x.label === '外部 LLM の編集の前'))) errors.push('外部から書いた内容が期待と違う: ' + JSON.stringify({ saved, snapshots: snapshots.map((x) => x.label) }))
+    else console.log('PASS イベントは出どころ external で保存され、書き込みの前のスナップショットがある')
+    if (errors.length) throw new Error(errors.join('\n'))
+    console.log('Screenshots: ' + target)
+    win.destroy()
+    return
+  }
   if (process.argv.includes('--cast')) {
     // キャラクタービュー(人物別の出番表): 完成例を取り込んで、人物ごとのセル・章の帯・選択の連動を確かめる
     const { readFileSync } = require('node:fs')

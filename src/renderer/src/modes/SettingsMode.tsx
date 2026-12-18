@@ -11,6 +11,7 @@ import VoiceLibrarySection from '../VoiceLibrarySettings'
 import EmbeddingStatusLine from './settings/EmbeddingStatusLine'
 import ExternalBackupSection from './settings/ExternalBackupSection'
 import ImageGenSection from './settings/ImageGenSection'
+import ExternalLlmSection from './settings/ExternalLlmSection'
 import ImportSection from './settings/ImportSection'
 import LlamaInstaller from './settings/LlamaInstaller'
 import PromptIoSection from './settings/PromptIoSection'
@@ -81,6 +82,7 @@ const SECTIONS = [
   { id: 'voice', label: '音声読み上げ', group: 'app' },
   { id: 'chat', label: '相談チャット', group: 'app' },
   { id: 'embedding', label: 'Embedding', group: 'app' },
+  { id: 'external', label: '外部の LLM(MCP)', group: 'app' },
   { id: 'generation', label: 'シーン生成', group: 'work' },
   { id: 'presets', label: '清書(スタイルプリセット)', group: 'work' },
   { id: 'proofread', label: '校正', group: 'work' },
@@ -114,6 +116,7 @@ const SAVED_HINT: Record<SectionGroup, string> = {
   work: '今開いているライブラリ(作品)に保存します。'
 }
 const SAVED_HINT_OVERRIDE: Partial<Record<SectionId, string | null>> = {
+  external: null,
   promptio: null,
   promptlog: null
 }
@@ -768,6 +771,10 @@ export default function SettingsMode({ onImported }: {
                 </p>
               </div>
             </div>
+          </Section>
+
+          <Section id="external" current={section} title="外部の LLM(MCP)">
+            <ExternalLlmSection />
           </Section>
 
           <Section id="import" current={section} title="取り込み">

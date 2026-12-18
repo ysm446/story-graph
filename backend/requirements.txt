@@ -8,3 +8,4 @@ sqlite-vec
 sentence-transformers
 psutil
 nvidia-ml-py
+mcp

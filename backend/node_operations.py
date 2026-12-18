@@ -64,13 +64,13 @@ def branch(store: Store, after_id: str, data: dict[str, Any], events=None, *, so
     return node
 
 
-def update(store: Store, node_id: str, data: dict[str, Any], events=None):
+def update(store: Store, node_id: str, data: dict[str, Any], events=None, *, source="llm"):
     with atomic_store(store) as tx:
         node = tx.update_node(node_id, data)
         if node is None:
             raise KeyError(f"node not found: {node_id}")
         if events is not None:
-            tx.replace_events(node_id, events, source="llm")
+            tx.replace_events(node_id, events, source=source)
         node = tx.get_node(node_id)
         node["validation"] = tx.validate(node_id)
     return node

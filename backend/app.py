@@ -38,6 +38,7 @@ import comfy_installer
 import comfy_manager
 import db
 import embed
+import external_tools
 import generation
 import gguf_info
 import image_gen
@@ -331,7 +332,8 @@ class SettingsPut(BaseModel):
 
 @app.get("/health")
 async def health() -> dict[str, str]:
-    return {"status": "ok", "service": "story-graph"}
+    # library は、外部の LLM の橋(mcp_bridge.py)が繋ぐ相手を見分けるのに使う(検証用の隔離 sidecar と取り違えない)
+    return {"status": "ok", "service": "story-graph", "library": store.root or ""}
 
 
 class LibrarySwitchIn(BaseModel):
@@ -1151,6 +1153,45 @@ async def node_validate(node_id: str) -> dict[str, Any]:
 @app.get("/system/resources")
 async def system_resources() -> dict[str, Any]:
     return system_info.resources()
+
+
+# ---- 外部の LLM(MCP。docs/design/mcp.md) ----------------------------
+#
+# 橋(mcp_bridge.py)が stdio で受けた呼び出しを、ここへ転送する。ツールの中身は external_tools.py。
+
+class ExternalCallIn(BaseModel):
+    name: str
+    arguments: dict[str, Any] | None = None
+
+
+@app.get("/external/tools")
+async def external_tool_list() -> dict[str, Any]:
+    return {"instructions": external_tools.INSTRUCTIONS, "tools": external_tools.definitions(),
+            "library": external_tools.library(store)}
+
+
+@app.post("/external/call")
+async def external_call(body: ExternalCallIn) -> dict[str, Any]:
+    """ツールを 1 つ実行する。ツールの失敗は 200 のまま {"ok": false, "error": …} で返す。"""
+    return await external_tools.call(store, body.name, body.arguments, on_delete=_schedule_audio_gc)
+
+
+@app.get("/external/status")
+async def external_status() -> dict[str, Any]:
+    """外部の LLM が書き込んだ回数と、最後の変更。画面が 2 秒ごとに見て、変わっていたら読み直す(mcp.md §9)。"""
+    return external_tools.status()
+
+
+@app.get("/external/changes")
+async def external_changes() -> dict[str, Any]:
+    """外部の LLM による直近の変更(理由つき。sidecar を再起動すると消える)。"""
+    return {"changes": external_tools.recent_changes()}
+
+
+@app.get("/external/setup")
+async def external_setup() -> dict[str, Any]:
+    """クライアントへ登録するときに書く内容(設定画面に、コピーできる形で出す)。"""
+    return {**external_tools.setup(), "library": external_tools.library(store)}
 
 
 @app.get("/debug/prompts")

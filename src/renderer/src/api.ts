@@ -53,6 +53,22 @@ async function request<T>(path: string, options?: RequestInit): Promise<T> {
 }
 
 /** 取り込み JSON の件数(docs/design/import-json.md) */
+/** 外部の LLM(MCP)による変更 1 件 */
+export interface ExternalChange {
+  at: string
+  tool: string
+  title: string
+  reason: string
+}
+
+export interface ExternalStatus {
+  /** シーン・イベント・章・資料庫のどれかが書かれるたびに進む */
+  story: number
+  /** 資料庫(キャラクター・場所・設定資料)が書かれるたびに進む */
+  library: number
+  last: ExternalChange | null
+}
+
 export interface ImportSummary {
   title: string | null
   characters: number
@@ -302,6 +318,15 @@ export const api = {
   /** 取り込み JSON を一括登録する。誤りがあれば何も書き込まずに失敗する */
   importApply: (data: unknown) =>
     request<ImportSummary & { warnings: string[] }>('/import/apply', { method: 'POST', body: JSON.stringify({ data }) }),
+  /** 外部の LLM(MCP)が書き込んだ回数と最後の変更。番号が変わっていたら画面を読み直す(docs/design/mcp.md §9) */
+  externalStatus: () => request<ExternalStatus>('/external/status'),
+  /** 外部の LLM による直近の変更(理由つき。バックエンドを再起動すると消える) */
+  externalChanges: () => request<{ changes: ExternalChange[] }>('/external/changes'),
+  /** 外部のクライアントへ登録するときに書く内容 */
+  externalSetup: () =>
+    request<{ command: string; args: string[]; claude_code: string; json: string; library: { name: string; root: string } }>(
+      '/external/setup'
+    ),
   /** 埋め込みモデル(記憶・設定資料のベクトル検索)の状態。読み込みは始めない */
   embeddingStatus: () => request<{ state: 'ready' | 'loading' | 'failed' | 'idle'; model: string }>('/embedding/status'),
   putSettings: (values: Record<string, string>) =>

@@ -8,7 +8,7 @@ import StatusBar from './StatusBar'
 import TooltipHost from './Tooltip'
 import ConfirmDialogHost, { askConfirm } from './ConfirmDialog'
 import NewLibraryDialog from './NewLibraryDialog'
-import { useAnyTask, useProductionLocked } from './tasks'
+import { notifyGraphChanged, useAnyTask, useProductionLocked } from './tasks'
 import BulkUpdateHost from './BulkUpdateDialog'
 import { isBulkUpdateTask, openBulkUpdate } from './bulkUpdate'
 import { showStatusNotice } from './statusNotice'
@@ -278,6 +278,44 @@ export default function App(): React.JSX.Element {
     setSettingsVersion((v) => v + 1)
   }
   const escRef = useModalEscape(closeSettings)
+
+  // 外部の LLM(MCP)が書き込んだら読み直す(docs/design/mcp.md §9)。書き込みの回数を 2 秒ごとに見て、
+  // 進んでいたら制作チャットの変更と同じ経路(構造 = notifyGraphChanged、資料庫 = changed)で知らせる
+  useEffect(() => {
+    if (backendReady !== true) return
+    let cancelled = false
+    let seen: { story: number; library: number } | null = null
+    const poll = async (): Promise<void> => {
+      if (document.visibilityState === 'hidden') return
+      try {
+        const status = await api.externalStatus()
+        if (cancelled) return
+        const previous = seen
+        seen = { story: status.story, library: status.library }
+        if (!previous) return // 最初の 1 回は、いまの番号を覚えるだけ
+        const storyChanged = status.story !== previous.story
+        const libraryChanged = status.library !== previous.library
+        if (storyChanged) notifyGraphChanged()
+        if (libraryChanged) changed()
+        if ((storyChanged || libraryChanged) && status.last) {
+          showStatusNotice(`外部から変更: ${status.last.title || '(無題)'}`)
+        }
+      } catch {
+        // 取れなかったら次の回で見る
+      }
+    }
+    void poll()
+    const timer = setInterval(() => void poll(), 2000)
+    const onVisible = (): void => {
+      if (document.visibilityState === 'visible') void poll()
+    }
+    document.addEventListener('visibilitychange', onVisible)
+    return () => {
+      cancelled = true
+      clearInterval(timer)
+      document.removeEventListener('visibilitychange', onVisible)
+    }
+  }, [backendReady, changed])
 
   useEffect(() => {
     // ドロップゾーン外への誤ドロップでウィンドウがファイル表示に遷移するのを防ぐ
