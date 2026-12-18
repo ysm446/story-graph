@@ -3,6 +3,7 @@ import { api } from './api'
 import { cancelTask, useTasks } from './tasks'
 import { useStatusNotice } from './statusNotice'
 import { Icon } from './icons'
+import { setExternalFollow, useExternalActivity } from './externalActivity'
 
 interface SystemResources {
   cpu_usage: number
@@ -82,6 +83,7 @@ export default function StatusBar({
   }
   const tasks = useTasks()
   const notice = useStatusNotice()
+  const external = useExternalActivity()
   const [now, setNow] = useState(() => Date.now())
   const [queueOpen, setQueueOpen] = useState(false)
   const running = tasks.find((t) => t.status === 'running') ?? null
@@ -204,6 +206,40 @@ export default function StatusBar({
           </>
         )}
       </div>
+      {/* 外部の LLM(MCP)の作業が来ている間だけ出す。いま触っている対象と、画面を切り替えるかのスイッチ */}
+      {external.active && (
+        <span className="flex min-w-0 items-center gap-1.5 text-[11px]" data-external-activity>
+          <span
+            className="inline-block h-1.5 w-1.5 shrink-0 animate-pulse rounded-full"
+            style={{ background: 'var(--accent)' }}
+          />
+          <span className="shrink-0" style={{ color: 'var(--text-dim)' }}>外部の LLM</span>
+          <span
+            className="min-w-0 truncate"
+            style={{ color: 'var(--text-faint)' }}
+            data-tip={external.active.target ? `いま触っている対象: ${external.active.target.title}` : '全体を読んでいます'}
+          >
+            {external.active.target ? external.active.target.title : '作業中'}
+          </span>
+          <button
+            onClick={() => setExternalFollow(!external.follow)}
+            aria-pressed={external.follow}
+            className="shrink-0 rounded-md border px-2 py-0.5 text-[11px]"
+            style={
+              external.follow
+                ? { borderColor: 'var(--border-strong)', background: 'var(--accent-soft)', color: 'var(--text)' }
+                : { borderColor: 'var(--border-strong)', color: 'var(--text-faint)' }
+            }
+            data-tip={
+              external.follow
+                ? '外部の LLM が触っているシーン・章・資料へ画面を切り替えています(未保存の編集があるあいだは切り替えません)。押すと止めます'
+                : 'オンにすると、外部の LLM が触っているシーン・章・資料へ画面を切り替えます。オフでも、対象のシーンの枠は光ります'
+            }
+          >
+            {external.follow ? '☑' : '☐'} 作業対象を追う
+          </button>
+        </span>
+      )}
       {/* 範囲選択の状態。1 件はインスペクタが映しているので 2 件以上のときだけ出す */}
       {notice && (
         <span role="status" className="min-w-0 truncate text-[11px]" style={{ color: 'var(--text-dim)' }} data-tip={notice}>

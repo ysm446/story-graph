@@ -61,12 +61,22 @@ export interface ExternalChange {
   reason: string
 }
 
+/** 外部の LLM がいま触っている対象(対象が 1 つに決まらない呼び出しでは target が null) */
+export interface ExternalActive {
+  /** 対象かツールが変わるたびに進む */
+  seq: number
+  tool: string
+  target: { kind: 'scene' | 'chapter' | 'character' | 'place' | 'setting_document'; id: string; title: string } | null
+}
+
 export interface ExternalStatus {
   /** シーン・イベント・章・資料庫のどれかが書かれるたびに進む */
   story: number
   /** 資料庫(キャラクター・場所・設定資料)が書かれるたびに進む */
   library: number
   last: ExternalChange | null
+  /** 最後の呼び出しから 30 秒以内だけ入る */
+  active: ExternalActive | null
 }
 
 export interface ImportSummary {

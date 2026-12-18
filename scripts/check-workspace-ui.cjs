@@ -457,6 +457,35 @@ store.save_chat_messages(chat['id'], [
     await assert(`[...document.querySelectorAll('.react-flow__node')].some(e=>e.textContent.includes('外部のシーン'))`, '外部から足したシーンが、読み直しなしでキャンバスに出る')
     await assert(`[...document.querySelectorAll('footer [role="status"]')].some(e=>e.textContent.trim()==='外部から変更: 外部のシーン')`, 'ステータスバーに「外部から変更: シーン名」を出す')
     writeFileSync(join(target, 'external-canvas.png'), (await win.webContents.capturePage()).toPNG())
+    // いま触っている対象(§9.1): 枠は常に光り、画面の切り替えはステータスバーのスイッチ(既定オフ)で選ぶ
+    const waitFor = async (condition) => { for (let i = 0; i < 40; i++) { if (await js(condition)) return; await pause(150) } }
+    const activity = `(document.querySelector('footer [data-external-activity]')?.textContent ?? '')`
+    const glowing = (title) => `[...document.querySelectorAll('.react-flow__node')].some(e=>e.textContent.includes(${JSON.stringify(title)}) && e.querySelector('.node-busy-ring'))`
+    const canvasShown = `document.querySelector('.react-flow').getClientRects().length > 0`
+    await waitFor(glowing('外部のシーン'))
+    await assert(`${activity}.includes('外部の LLM') && ${activity}.includes('外部のシーン') && ${activity}.includes('☐ 作業対象を追う')`, 'ステータスバーに、外部の LLM が触っている対象と「作業対象を追う」(既定オフ)を出す')
+    await assert(glowing('外部のシーン'), '外部の LLM が触っているシーンの枠が光る')
+    writeFileSync(join(target, 'external-activity.png'), (await win.webContents.capturePage()).toPNG())
+    await call('read_library', { kind: 'character', id: actor.entity_id })
+    await waitFor(`${activity}.includes('外部キャラ')`)
+    await assert(`${activity}.includes('外部キャラ') && ${canvasShown} && !${glowing('外部のシーン')}`, '追うがオフなら、対象が資料に移っても画面は切り替えない(枠の光は消える)')
+    await click('☐ 作業対象を追う')
+    await waitFor(`!${canvasShown}`)
+    await assert(`!${canvasShown} && ${activity}.includes('☑ 作業対象を追う') && [...document.querySelectorAll('input,textarea,h2,h3,p,span')].some(e=>e.getClientRects().length && (e.value ?? e.textContent).includes('外から登録した人物'))`, '追うをオンにすると、触っている人物の資料庫のページへ切り替わる')
+    await call('get_state', { node_id: scene.id })
+    await waitFor(`${canvasShown} && ${glowing(scene.title)} && [...document.querySelectorAll('.react-flow__node.selected')].some(e=>e.textContent.includes(${JSON.stringify(scene.title)}))`) // 選択は、カードの位置が決まってから入る
+    await assert(`${canvasShown} && [...document.querySelectorAll('.react-flow__node.selected')].some(e=>e.textContent.includes(${JSON.stringify(scene.title)})) && ${glowing(scene.title)}`, '読み取りだけでも、触っているシーンへ切り替えて選び、枠を光らせる')
+    // 未保存の下書きがあるあいだは切り替えない
+    await js(`(() => {const el=document.querySelector('.scene-detail-main textarea');el.focus();Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(el,el.value+' 書きかけ');el.dispatchEvent(new Event('input',{bubbles:true}))})()`)
+    await pause(300)
+    await call('read_library', { kind: 'character', id: actor.entity_id })
+    await waitFor(`${activity}.includes('外部キャラ')`)
+    await pause(500)
+    await assert(`${activity}.includes('外部キャラ') && ${canvasShown}`, '未保存のシーンがあるあいだは、追うがオンでも画面を切り替えない')
+    await click('取り消し')
+    await js(`document.querySelector('footer [data-external-activity] button').click()`) // 制作チャットにも同じ名前のスイッチがあるので、ステータスバーの方を指す
+    await pause(200)
+    await assert(`${activity}.includes('☐ 作業対象を追う') && ${canvasShown}`, '追うをオフに戻せる')
     await click('資料庫')
     await pause(600)
     await assert(`document.body.textContent.includes('外部キャラ')`, '外部から登録した人物が資料庫に出る')

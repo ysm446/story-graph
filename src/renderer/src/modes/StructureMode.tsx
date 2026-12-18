@@ -51,6 +51,7 @@ import {
   useBusyNodeIds
 } from '../tasks'
 import { useStableCallback } from '../useStableCallback'
+import { useExternalActivity } from '../externalActivity'
 import { ElapsedLabel } from '../ElapsedLabel'
 import { backfillThumbs } from '../thumbs'
 import type {
@@ -1656,6 +1657,25 @@ function StructureModeInner({
     focusDoneRef.current = nodeId === null
     setPendingFocusId(nodeId)
   }, [workspace.followTarget])
+
+  // 外部の LLM(MCP)が触っている対象を追う(docs/design/mcp.md §9.1)。ステータスバーの「作業対象を追う」がオンのときだけ。
+  // 手で編集している間(未保存のシーン・資料、制作の手動編集)と、制作チャットが動いている間は切り替えない。
+  // 止めた対象は覚えないので、保存したあと次に対象が変わったところから追い直す
+  const externalActivity = useExternalActivity()
+  const externalTarget = externalActivity.active?.target ?? null
+  const externalFollowKey = externalActivity.follow && externalTarget ? `${externalTarget.kind}:${externalTarget.id}` : null
+  const externalFollowed = useRef<string | null>(null)
+  useEffect(() => {
+    if (!externalFollowKey || !externalTarget) {
+      externalFollowed.current = null
+      return
+    }
+    if (externalFollowed.current === externalFollowKey) return
+    if (productionLocked || productionManual || workspace.libraryDirty.current || beatDraftCache.size > 0) return
+    externalFollowed.current = externalFollowKey
+    followProductionTarget({ kind: externalTarget.kind, id: externalTarget.id })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [externalFollowKey, externalActivity.active?.seq])
 
   // ← → で章をまたいで移るときの切り替えの動き(2026-10-20 ユーザー要望)。
   // 章に入る / 全体に戻るときと同じく、切り替えた瞬間はカード群を隠し、移った先のシーンが描けたら

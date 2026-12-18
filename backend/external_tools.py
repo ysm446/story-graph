@@ -14,6 +14,7 @@ import copy
 import json
 import os
 import sys
+import time
 from collections import deque
 from datetime import datetime, timezone
 from pathlib import Path
@@ -138,7 +139,78 @@ _changes: deque[dict[str, Any]] = deque(maxlen=50)
 
 
 def status() -> dict[str, Any]:
-    return {**_revision, "last": _changes[-1] if _changes else None}
+    return {**_revision, "last": _changes[-1] if _changes else None, "active": active()}
+
+
+# ---- いま触っている対象(§9.1) ----------------------------------------
+#
+# 外部の LLM がツールを呼ぶたびに、その対象(シーン・章・人物・場所・設定資料)を覚える。画面は対象のシーンの枠を光らせ、
+# 「作業対象を追う」がオンなら画面を切り替える。MCP には作業の始まりと終わりが無いので、最後の呼び出しから
+# ACTIVE_SEC 何も来なければ「終わった」とみなす。
+
+ACTIVE_SEC = 30.0
+_activity: dict[str, Any] = {"seq": 0, "target": None, "tool": None, "at": 0.0}
+_LIBRARY_KINDS = {"character": "character", "place": "place", "setting_document": "setting_document"}
+
+
+def active() -> dict[str, Any] | None:
+    """作業中なら {seq, tool, target}。target は対象が 1 つに決まる呼び出しのときだけ入る(全体を読むだけなら None)。"""
+    if not _activity["seq"] or time.monotonic() - _activity["at"] > ACTIVE_SEC:
+        return None
+    return {"seq": _activity["seq"], "tool": _activity["tool"], "target": _activity["target"]}
+
+
+def _touch(name: str, target: dict[str, Any] | None, keep: bool = False) -> None:
+    """呼び出しを 1 つ記録する。keep=True なら、対象が決まらないときに前の対象を残す。"""
+    if target is None and keep:
+        target = _activity["target"]
+    if target != _activity["target"] or name != _activity["tool"]:
+        _activity["seq"] += 1
+    _activity.update(target=target, tool=name, at=time.monotonic())
+    if not _activity["seq"]:
+        _activity["seq"] = 1
+
+
+def _target(store: Store, name: str, args: dict[str, Any], result: dict[str, Any] | None = None) -> dict[str, Any] | None:
+    """ツールの引数(と結果)から、触っている対象を 1 つ決める。決まらなければ None。"""
+    def scene(node_id: Any) -> dict[str, Any] | None:
+        node = store.get_node(node_id) if isinstance(node_id, str) else None
+        if node is None:
+            return None
+        if node.get("kind") in ("chapter_in", "chapter_out") and node.get("group_id"):
+            return chapter(node["group_id"])
+        return {"kind": "scene", "id": node["id"], "title": node.get("title") or "(無題)"}
+
+    def chapter(group_id: Any) -> dict[str, Any] | None:
+        group = store.get_group(group_id) if isinstance(group_id, str) else None
+        return {"kind": "chapter", "id": group["id"], "title": group.get("title") or "(無題)"} if group else None
+
+    def entry(kind: str, entity_id: Any) -> dict[str, Any] | None:
+        if not isinstance(entity_id, str):
+            return None
+        item = (store.get_character(entity_id) if kind == "character" else store.get_place(entity_id) if kind == "place"
+                else store.get_setting_document(entity_id))
+        return {"kind": kind, "id": entity_id, "title": item.get("name") or item.get("title") or "(無題)"} if item else None
+
+    result = result or {}
+    if name.startswith("delete_"):
+        return None if result else (scene(args.get("node_id")) or chapter(args.get("chapter_id"))
+                                    or next((entry(k, args.get("id")) for k in _LIBRARY_KINDS if name == f"delete_{k}"), None))
+    if name in ("get_beats",):
+        ids = args.get("node_ids")
+        return scene(ids[0]) if isinstance(ids, list) and len(ids) == 1 else None
+    if name in _SCENE_WRITE or name in ("get_state", "get_events", "set_scene_events"):
+        return scene(result.get("node_id") or args.get("node_id") or args.get("after_id"))
+    if name in production_chapters.WRITE_TOOLS or name == "set_chapter_digest":
+        return chapter(result.get("entity_id") or result.get("chapter_id") or args.get("chapter_id")) or scene(args.get("after_id"))
+    if name == "read_library":
+        return entry(args.get("kind"), args.get("id")) if args.get("kind") in ("character", "place") else None
+    if name == "read_setting_document":
+        return entry("setting_document", args.get("id"))
+    for kind in _LIBRARY_KINDS:
+        if name in (f"create_{kind}", f"update_{kind}"):
+            return entry(kind, result.get("entity_id") or args.get("id"))
+    return None
 
 
 def recent_changes() -> list[dict[str, Any]]:
@@ -289,6 +361,8 @@ async def call(store: Store, name: str, args: Any, on_delete=None) -> dict[str, 
     if writing:
         gate.inflight += 1  # 制作の開始(gate.begin)は、進行中の書き込みが終わるのを待つ
     try:
+        # 対象が 1 つに決まらない読み取り(全体の一覧・検索)では、前の対象を残したまま作業中の印だけ延ばす
+        _touch(name, _target(store, name, args), keep=not writing)
         if not writing:
             return {"ok": True, "library": info, "result": _read(store, name, args)}
         await snapshots.auto(store, SNAPSHOT_LABEL, SNAPSHOT_INTERVAL_SEC)
@@ -296,6 +370,7 @@ async def call(store: Store, name: str, args: Any, on_delete=None) -> dict[str, 
             raise ValueError("アプリの制作チャットが作業を始めました。終わってから書き込んでください")
         result, title = await _write(store, name, args)
         _record(name, title, args.get("reason"))
+        _touch(name, _target(store, name, args, result))  # 新しく作ったものは、結果の ID で指し直す。削除したら対象なし
         if on_delete is not None and (name == "delete_scene" or name in _LIBRARY_WRITE):
             on_delete()
         return {"ok": True, "library": info, "result": result}

@@ -21,6 +21,7 @@ def store(tmp_path, monkeypatch):
     monkeypatch.setattr(production, "gate", production.ProductionGate())
     monkeypatch.setattr(external_tools, "_revision", {"story": 0, "library": 0})
     external_tools._changes.clear()
+    monkeypatch.setattr(external_tools, "_activity", {"seq": 0, "target": None, "tool": None, "at": 0.0})
 
     async def no_snapshot(*args, **kwargs):
         pass
@@ -272,3 +273,38 @@ def test_external_events_convert_shapes(store):
     assert events[1]["payload"] == {"char": "ken", "reason": "departure"}
     assert events[2]["payload"] == {"scope": "char", "char": "ken", "key": "舟", "value": "修理中"}
     assert len(warnings) == 1 and "ken" in warnings[0]  # retire は cast に居なくても注意しない
+
+
+def test_active_target_follows_calls_and_expires(store, monkeypatch):
+    assert external_tools.status()["active"] is None
+    ok(store, "get_beats")  # 全体を読むだけでは、対象は決まらない
+    first = external_tools.status()["active"]
+    assert first["tool"] == "get_beats" and first["target"] is None
+    ok(store, "get_beats", node_ids=["first"])
+    assert external_tools.status()["active"]["target"] == {"kind": "scene", "id": "first", "title": "出発"}
+    ok(store, "read_chapters")  # 対象の無い読み取りは、前の対象を残す
+    kept = external_tools.status()["active"]
+    assert kept["target"]["id"] == "first" and kept["tool"] == "read_chapters"
+    ok(store, "read_library", kind="character", id="ken")
+    assert external_tools.status()["active"]["target"] == {"kind": "character", "id": "ken", "title": "ケン"}
+    # 新しく作ったものは、作ったものを指す。seq は対象かツールが変わるたびに進む
+    before = external_tools.status()["active"]["seq"]
+    created = ok(store, "insert_scene", after_id="first", title="橋の上", beat="アヤは橋を測る。", cast=["aya"],
+                 location=None, elapsed_unit="unset", reason="足す")
+    current = external_tools.status()["active"]
+    assert current["target"] == {"kind": "scene", "id": created["node_id"], "title": "橋の上"} and current["seq"] > before
+    chapter = ok(store, "create_chapter", title="第一幕", node_ids=["first"], reason="まとめる")
+    assert external_tools.status()["active"]["target"] == {"kind": "chapter", "id": chapter["entity_id"], "title": "第一幕"}
+    made = ok(store, "create_setting_document", title="測量組合", body="本文", reason="資料")
+    assert external_tools.status()["active"]["target"]["kind"] == "setting_document"
+    assert external_tools.status()["active"]["target"]["id"] == made["entity_id"]
+    # 削除したら対象は無くなる(作業中の印は残る)
+    ok(store, "delete_scene", node_id=created["node_id"], reason="消す")
+    gone = external_tools.status()["active"]
+    assert gone["tool"] == "delete_scene" and gone["target"] is None
+    # 失敗した呼び出しも「いまそこを触ろうとした」として残る
+    call(store, "patch_scene", node_id="last", mode="replace", old_text="無い文", text="x", reason="試す")
+    assert external_tools.status()["active"]["target"]["id"] == "last"
+    # 最後の呼び出しから時間が経つと、作業は終わったとみなす
+    monkeypatch.setattr(external_tools.time, "monotonic", lambda: external_tools._activity["at"] + external_tools.ACTIVE_SEC + 1)
+    assert external_tools.status()["active"] is None

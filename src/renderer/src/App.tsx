@@ -12,6 +12,7 @@ import { notifyGraphChanged, useAnyTask, useProductionLocked } from './tasks'
 import BulkUpdateHost from './BulkUpdateDialog'
 import { isBulkUpdateTask, openBulkUpdate } from './bulkUpdate'
 import { showStatusNotice } from './statusNotice'
+import { setExternalActive } from './externalActivity'
 
 // 画面を読み直す前に預けておく、読み直した後に出す通知(取り込みの結果)
 const PENDING_NOTICE_KEY = 'pendingStatusNotice'
@@ -280,16 +281,21 @@ export default function App(): React.JSX.Element {
   const escRef = useModalEscape(closeSettings)
 
   // 外部の LLM(MCP)が書き込んだら読み直す(docs/design/mcp.md §9)。書き込みの回数を 2 秒ごとに見て、
-  // 進んでいたら制作チャットの変更と同じ経路(構造 = notifyGraphChanged、資料庫 = changed)で知らせる
+  // 進んでいたら制作チャットの変更と同じ経路(構造 = notifyGraphChanged、資料庫 = changed)で知らせる。
+  // 作業が来ている間は、いま触っている対象を遅れずに追えるよう 0.7 秒ごとに見る(§9.1)
   useEffect(() => {
     if (backendReady !== true) return
     let cancelled = false
     let seen: { story: number; library: number } | null = null
+    let working = false
+    let timer: ReturnType<typeof setTimeout> | undefined
     const poll = async (): Promise<void> => {
       if (document.visibilityState === 'hidden') return
       try {
         const status = await api.externalStatus()
         if (cancelled) return
+        working = !!status.active
+        setExternalActive(status.active ?? null)
         const previous = seen
         seen = { story: status.story, library: status.library }
         if (!previous) return // 最初の 1 回は、いまの番号を覚えるだけ
@@ -304,15 +310,19 @@ export default function App(): React.JSX.Element {
         // 取れなかったら次の回で見る
       }
     }
-    void poll()
-    const timer = setInterval(() => void poll(), 2000)
+    const loop = async (): Promise<void> => {
+      await poll()
+      if (!cancelled) timer = setTimeout(() => void loop(), working ? 700 : 2000)
+    }
+    void loop()
     const onVisible = (): void => {
       if (document.visibilityState === 'visible') void poll()
     }
     document.addEventListener('visibilitychange', onVisible)
     return () => {
       cancelled = true
-      clearInterval(timer)
+      clearTimeout(timer)
+      setExternalActive(null)
       document.removeEventListener('visibilitychange', onVisible)
     }
   }, [backendReady, changed])
