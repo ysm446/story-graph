@@ -956,6 +956,8 @@ export interface TtsStatus {
   incomplete: boolean
   install: { engine: string; repo: string; ref: string | null; commit: string | null; installed_at: string } | null
   install_dir: string
+  /** サーバー本体を持つエンジンの ID(置き場の設定キー tts_server_dir_<これ>)。別のエンジンと共用しなければ engine.id と同じ */
+  server_engine: string
   /** 既定の置き場(runtime/tts/<engine>/) */
   default_install_dir: string
   /** 設定 tts_server_dir_<engine> で外の場所を指している(アプリからは消さない) */

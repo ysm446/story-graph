@@ -3,6 +3,7 @@
 import asyncio
 import json
 import os
+from pathlib import Path
 
 import pytest
 
@@ -104,7 +105,7 @@ def _run_install(engine, monkeypatch, tmp_path):
     async def fake_run(cmd, cwd=None, env=None):
         calls.append([str(a) for a in cmd])
         if cmd[1] == "clone":
-            (tmp_path / "runtime" / "tts" / engine["id"]).mkdir(parents=True, exist_ok=True)
+            Path(cmd[-1]).mkdir(parents=True, exist_ok=True)  # clone 先(コマンドの最後)
         return
         yield  # async generator にする
 
@@ -136,3 +137,36 @@ def test_install_without_commit_clones_branch(runtime, tmp_path, monkeypatch):
     engine = {"id": "floating", "install": {"git": "https://example.invalid/x.git", "ref": "main"}}
     calls, _ = _run_install(engine, monkeypatch, tmp_path)
     assert calls == [["git", "clone", "--depth", "1", "--branch", "main", "https://example.invalid/x.git", str(runtime / "tts" / "floating")]]
+
+
+# ---- サーバー本体の共用(エンジン定義の server。蒸留版 irodori-v5-pdd → irodori-v5) ----
+
+def test_shared_server_uses_host_engine_dir(runtime, tmp_path):
+    assert inst.server_id("irodori-v5-pdd") == "irodori-v5"
+    assert inst.server_id("irodori-v5") == "irodori-v5"
+    assert inst.server_id("no-such-engine") == "no-such-engine"  # 定義の無い ID は読み替えない
+    # 既定の置き場も、設定で指した置き場も、サーバー本体を持つエンジンのものを見る
+    assert inst.install_dir("irodori-v5-pdd") == runtime / "tts" / "irodori-v5"
+    shared = _installed(tmp_path / "shared" / "irodori-v5")
+    settings = {inst.server_dir_key("irodori-v5"): str(shared)}
+    st = inst.status("irodori-v5-pdd", settings)
+    assert st["installed"] and st["install_external"] and st["install_dir"] == str(shared)
+    assert st["server_engine"] == "irodori-v5"
+    assert inst.status("irodori-v5", settings)["server_engine"] == "irodori-v5"
+    # 自分の ID の設定キーは見ない(置き場は 1 つだけ)
+    own = {inst.server_dir_key("irodori-v5-pdd"): str(shared)}
+    assert inst.install_dir("irodori-v5-pdd", own) == runtime / "tts" / "irodori-v5"
+    with pytest.raises(RuntimeError, match="アプリからは消しません"):
+        inst.uninstall("irodori-v5-pdd", settings)
+
+
+def test_shared_server_installs_host_engine(runtime, tmp_path, monkeypatch):
+    import tts
+
+    host = tts.get_engine("irodori-v5")
+    calls, events = _run_install(tts.get_engine("irodori-v5-pdd"), monkeypatch, tmp_path)
+    dest = runtime / "tts" / "irodori-v5"
+    assert calls[0][-2:] == [host["install"]["git"], str(dest)]
+    assert calls[1][-1] == host["install"]["commit"]
+    assert events[-1] == {"phase": "done", "path": str(dest), "seconds": events[-1]["seconds"]}
+    assert json.loads((dest / inst.MARKER_NAME).read_text(encoding="utf-8"))["engine"] == "irodori-v5"

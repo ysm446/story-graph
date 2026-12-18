@@ -193,6 +193,29 @@ def test_launch_spec_without_models_dir_drops_hf_home(monkeypatch):
     assert env["IRODORI_PRELOAD"] == "true"
 
 
+def test_pdd_engine_shares_v5_server_and_request_format(tmp_path):
+    """蒸留版(irodori-v5-pdd)は v5 と同じサーバー・同じ書式で、起動口とモデルだけが違う。"""
+    v5, pdd = tts.get_engine("irodori-v5"), tts.get_engine("irodori-v5-pdd")
+    assert pdd["server"] == "irodori-v5" and "install" not in pdd
+    assert pdd["default_port"] not in (v5["default_port"], tts.get_engine("irodori")["default_port"])
+    for key in ("request", "voice", "style_map"):
+        assert pdd[key] == v5[key]
+    line = {"text": "えっ、本当に？", "emotion": "surprise", "intensity": 2}
+    voice_ = {"caption": "低めの声の女性", "seed": 3}
+    assert tts.build_request(pdd, line, voice_) == tts.build_request(v5, line, voice_)
+
+    v5_dir = tmp_path / "v5"
+    settings = {"tts_server_dir_irodori-v5": str(v5_dir), "tts_models_dir": str(tmp_path)}
+    cmd, env = tts_manager.launch_spec(pdd, settings, "uv")
+    launcher = Path(cmd[cmd.index("python") + 1])
+    assert launcher.is_file() and launcher.parent == tts.ENGINES_DIR / "launchers"
+    assert "\\" not in cmd[cmd.index("python") + 1]
+    assert cmd[cmd.index("--port") + 1] == str(pdd["default_port"])
+    assert env["IRODORI_HF_CHECKPOINT"].endswith("PDD-4step") and env["IRODORI_PDD_STEPS"] == "4"
+    # 起動口は一覧に出ない(エンジンの定義は tts_engines 直下の JSON だけ)
+    assert {e["id"] for e in tts.list_engines()} == {"irodori", "irodori-v5", "irodori-v5-pdd"}
+
+
 # ---- 台本 ------------------------------------------------------------------
 
 def test_build_script_splits_dialogue_and_narration():

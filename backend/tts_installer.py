@@ -14,6 +14,9 @@
 - セットアップが最後まで通ったら目印(MARKER_NAME)を書く。目印が無いフォルダは
   「途中で失敗した残り」として、次のインストールで消してからやり直す
 - 依存はエンジンごとに自分の .venv(uv が作る)に入る。アプリの .venv には入れない
+- エンジン定義に server(別のエンジンの ID)があれば、サーバー本体はそのエンジンのものを使う
+  (同じサーバーで別のモデルを動かすエンジン。置き場・設定キー・インストール・削除はすべて
+  そのエンジンのものになる。server_id の 1 か所で読み替える)
 - uv が PATH に無ければ、アプリの .venv に pip で入れてから使う
 - 進捗は dict(phase 別)で yield し、app.py が SSE で配信する
 """
@@ -32,7 +35,7 @@ from pathlib import Path
 from typing import Any, AsyncIterator
 
 from installer_common import dir_size, remove_by_rename
-from tts import REPO_ROOT, fill
+from tts import REPO_ROOT, fill, get_engine
 
 RUNTIME_DIR = REPO_ROOT / "runtime"
 TTS_DIR = RUNTIME_DIR / "tts"
@@ -48,13 +51,26 @@ def server_dir_key(engine_id: str) -> str:
     return f"{SERVER_DIR_PREFIX}{engine_id}"
 
 
+def server_id(engine_id: str) -> str:
+    """サーバー本体を持つエンジンの ID。定義に server があればそのエンジン、無ければ自分。
+
+    同じサーバーで別のモデルを動かすエンジン(irodori-v5-pdd → irodori-v5)が、同じものを
+    もう一度インストールしないための読み替え。1 段だけたどる(server の先の server は見ない)。"""
+    try:
+        host = str(get_engine(engine_id).get("server") or "").strip()
+    except (OSError, ValueError):
+        return engine_id  # 定義が無い・壊れている ID は読み替えない
+    return host or engine_id
+
+
 def default_install_dir(engine_id: str) -> Path:
-    return TTS_DIR / engine_id
+    return TTS_DIR / server_id(engine_id)
 
 
 def install_dir(engine_id: str, settings: dict[str, str] | None = None) -> Path:
-    """サーバー本体の置き場。設定 tts_server_dir_<engine> があればそこ、無ければ runtime/tts/<engine>/。"""
-    configured = ((settings or {}).get(server_dir_key(engine_id)) or "").strip()
+    """サーバー本体の置き場。設定 tts_server_dir_<engine> があればそこ、無ければ runtime/tts/<engine>/。
+    <engine> はサーバー本体を持つエンジン(server_id)。"""
+    configured = ((settings or {}).get(server_dir_key(server_id(engine_id))) or "").strip()
     return Path(configured) if configured else default_install_dir(engine_id)
 
 
@@ -110,6 +126,8 @@ def status(engine_id: str, settings: dict[str, str] | None = None) -> dict[str, 
         "incomplete": path.is_dir() and marker is None,
         "install": marker,
         "install_dir": str(path),
+        # サーバー本体を持つエンジン(置き場の設定キー tts_server_dir_<これ>)。共用でなければ自分
+        "server_engine": server_id(engine_id),
         "default_install_dir": str(default_install_dir(engine_id)),
         # 設定で外の場所を指している(アプリからは消さない。外すには設定を空に戻す)
         "install_external": external,
@@ -221,7 +239,11 @@ def _kill_tree(proc: subprocess.Popen) -> None:
 async def install(engine: dict[str, Any], settings: dict[str, str] | None = None) -> AsyncIterator[dict[str, Any]]:
     """置き場(既定は runtime/tts/<id>/)に clone してセットアップする。起動中のサーバーがあると
     フォルダを置き換えられないので、呼び出し側で先に停止しておく。
-    設定で指した外の置き場は消さないので、中身があるときは入れずに断る。"""
+    設定で指した外の置き場は消さないので、中身があるときは入れずに断る。
+    サーバー本体を別のエンジンと共用するエンジンでは、そのエンジンを入れる。"""
+    host = server_id(engine["id"])
+    if host != engine["id"]:
+        engine = get_engine(host)
     spec = engine.get("install") or {}
     repo = spec.get("git")
     if not repo:

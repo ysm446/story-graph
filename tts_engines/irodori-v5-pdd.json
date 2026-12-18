@@ -1,0 +1,32 @@
+{
+  "id": "irodori-v5-pdd",
+  "label": "Irodori-TTS v5(蒸留・4 ステップ)",
+  "description": "dena-ai/Irodori-TTS-v5-Small-PDD-4step(MIT)。v5-Small を 4 ステップで合成できるよう蒸留したもの。書式は v5 と同じで、サーバー本体も v5 のものを使う。ステップ数と CFG の指定は効かない",
+  "server": "irodori-v5",
+  "launch": {
+    "cmd": ["{uv}", "run", "--no-sync", "python", "{repo_dir}/tts_engines/launchers/irodori_pdd.py", "--host", "{host}", "--port", "{port}"],
+    "env": {
+      "HF_HOME": "{models_dir}/hf-cache",
+      "IRODORI_HF_CHECKPOINT": "dena-ai/Irodori-TTS-v5-Small-PDD-4step",
+      "IRODORI_PDD_STEPS": "4",
+      "IRODORI_PRELOAD": "true"
+    }
+  },
+  "default_port": 8087,
+  "health_path": "/health",
+  "startup_timeout_sec": 900,
+  "request": {
+    "model": "irodori-tts",
+    "response_format": "opus",
+    "voice": "none",
+    "extra_body": {}
+  },
+  "voice": {
+    "modes": ["caption", "reference"],
+    "caption_body": { "irodori": { "voice_caption": "{caption}" } },
+    "caption_with_reference_body": { "irodori": { "style_caption": "{caption}" } },
+    "reference_body": { "irodori": { "ref_wavs": "{ref_paths}" } },
+    "seed_body": { "irodori": { "seed": "{seed}" } }
+  },
+  "style_map": "irodori_tags"
+}

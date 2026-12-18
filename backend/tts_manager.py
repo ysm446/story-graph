@@ -54,6 +54,8 @@ def launch_spec(engine: dict[str, Any], settings: dict[str, str], uv: str | None
         "host": host,
         "port": port,
         "install_dir": str(tts_installer.install_dir(engine["id"], settings)),
+        # リポジトリに置いた起動口(tts_engines/launchers/)を指すため
+        "repo_dir": str(tts.REPO_ROOT).replace("\\", "/"),
         "models_dir": models_dir.replace("\\", "/") if models_dir else "",
     }
     spec = engine.get("launch") or {}

@@ -78,7 +78,12 @@ export default function VoiceSettingsSection({
 
   // サーバー本体の置き場(エンジンごと)。ほかのアプリと共用する実行環境を指すための設定で、
   // 指した先はアプリからは消さない(外すのは「既定に戻す」。フォルダは残る)
-  const serverDirKey = status ? `tts_server_dir_${status.engine.id}` : null
+  // サーバー本体を別のエンジンと共用するエンジン(蒸留版など)では、置き場・インストール・削除はその相手のもの
+  const serverDirKey = status ? `tts_server_dir_${status.server_engine}` : null
+  const sharedServer =
+    status && status.server_engine !== status.engine.id
+      ? (status.engines.find((e) => e.id === status.server_engine)?.label ?? status.server_engine)
+      : null
 
   const handleChooseServerDir = async (): Promise<void> => {
     if (!serverDirKey) return
@@ -298,7 +303,7 @@ export default function VoiceSettingsSection({
       <div className="settings-card">
         <div className="settings-field">
           <div className="settings-field-header">
-            <span className="settings-field-label">{engineLabel} の自動インストール</span>
+            <span className="settings-field-label">{sharedServer ?? engineLabel} の自動インストール</span>
             <div className="settings-field-controls">
               <span
                 className="inline-block h-2 w-2 rounded-full"
@@ -385,6 +390,12 @@ export default function VoiceSettingsSection({
             >
               {status?.installed ? '⟳ 入れ直す' : <><Icon name="download" size={12} /> インストール</>}
             </button>
+          )}
+          {sharedServer && (
+            <p className="settings-field-hint">
+              {engineLabel} は「{sharedServer}」と同じサーバーで動かします(モデルだけが違います)。ここでの入れ直し・削除と下の置き場は、
+              「{sharedServer}」と共通です。
+            </p>
           )}
           <p className="settings-field-hint">
             エンジンのサーバーを git で取得して下の「サーバーの置き場」に置き、uv で専用の Python
