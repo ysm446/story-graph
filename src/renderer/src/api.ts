@@ -52,7 +52,6 @@ async function request<T>(path: string, options?: RequestInit): Promise<T> {
   return res.json() as Promise<T>
 }
 
-/** 取り込み JSON の件数(docs/design/import-json.md) */
 /** 外部の LLM(MCP)による変更 1 件 */
 export interface ExternalChange {
   at: string
@@ -77,22 +76,6 @@ export interface ExternalStatus {
   last: ExternalChange | null
   /** 最後の呼び出しから 30 秒以内だけ入る */
   active: ExternalActive | null
-}
-
-export interface ImportSummary {
-  title: string | null
-  characters: number
-  places: number
-  documents: number
-  chapters: number
-  scenes: number
-  events: number
-}
-
-export interface ImportCheck {
-  errors: string[]
-  warnings: string[]
-  summary: ImportSummary
 }
 
 export const api = {
@@ -322,12 +305,6 @@ export const api = {
     request<Group>(`/groups/${groupId}/digest`, { method: 'DELETE' }),
 
   getSettings: () => request<Record<string, string>>('/settings'),
-  /** 取り込み JSON を検査する(書き込まない)。blocked は、このライブラリへ取り込めない理由 */
-  importValidate: (data: unknown) =>
-    request<ImportCheck & { blocked: string[] }>('/import/validate', { method: 'POST', body: JSON.stringify({ data }) }),
-  /** 取り込み JSON を一括登録する。誤りがあれば何も書き込まずに失敗する */
-  importApply: (data: unknown) =>
-    request<ImportSummary & { warnings: string[] }>('/import/apply', { method: 'POST', body: JSON.stringify({ data }) }),
   /** 外部の LLM(MCP)が書き込んだ回数と最後の変更。番号が変わっていたら画面を読み直す(docs/design/mcp.md §9) */
   externalStatus: () => request<ExternalStatus>('/external/status'),
   /** 外部の LLM による直近の変更(理由つき。バックエンドを再起動すると消える) */

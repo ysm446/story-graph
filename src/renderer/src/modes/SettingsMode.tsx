@@ -12,7 +12,6 @@ import EmbeddingStatusLine from './settings/EmbeddingStatusLine'
 import ExternalBackupSection from './settings/ExternalBackupSection'
 import ImageGenSection from './settings/ImageGenSection'
 import ExternalLlmSection from './settings/ExternalLlmSection'
-import ImportSection from './settings/ImportSection'
 import LlamaInstaller from './settings/LlamaInstaller'
 import PromptIoSection from './settings/PromptIoSection'
 import PromptLogViewer from './settings/PromptLogViewer'
@@ -91,7 +90,6 @@ const SECTIONS = [
   { id: 'promptio', label: '書き出し / 読み込み', group: 'work' },
   { id: 'voices', label: '読み上げの声', group: 'work' },
   { id: 'memory', label: '記憶の検索', group: 'work' },
-  { id: 'import', label: '取り込み', group: 'work' },
   { id: 'display', label: '画面', group: 'work' },
   { id: 'backup', label: 'バックアップ', group: 'work' },
   { id: 'promptlog', label: 'プロンプトログ', group: 'work' }
@@ -155,10 +153,7 @@ function Section({
   )
 }
 
-export default function SettingsMode({ onImported }: {
-  /** 取り込みが終わったとき(画面を読み直して、取り込んだ作品を見せる)。message は結果の要約 */
-  onImported?: (message: string) => void
-} = {}): React.JSX.Element {
+export default function SettingsMode(): React.JSX.Element {
   const [values, setValues] = useState<Record<string, string>>({})
   // 左ナビで選んでいるセクション。開き直したときに同じ場所へ戻れるよう覚える
   const [section, setSection] = useState<SectionId>(() => {
@@ -775,12 +770,6 @@ export default function SettingsMode({ onImported }: {
 
           <Section id="external" current={section} title="外部の LLM(MCP)">
             <ExternalLlmSection />
-          </Section>
-
-          <Section id="import" current={section} title="取り込み">
-            <div className="settings-card">
-              <ImportSection onImported={onImported} />
-            </div>
           </Section>
 
           {/* 画面ごとの見え方と操作の設定。どの画面に効くかを見出しで分ける */}

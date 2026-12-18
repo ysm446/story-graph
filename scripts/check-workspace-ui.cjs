@@ -43,7 +43,7 @@ async function main() {
   }
   if (!ready) throw new Error('検証用バックエンドを起動できませんでした')
   trace('backend ready ' + base)
-  for (const [path, value] of process.argv.includes('--import') || process.argv.includes('--cast') || process.argv.includes('--usage') || process.argv.includes('--memories') || process.argv.includes('--events') || process.argv.includes('--edges') ? [] : [['/characters', { name: '検証キャラ', profile: '保存済みプロフィール' }], ['/nodes', { title: '検証シーン', beat: '保存済みの本文。' }]]) {
+  for (const [path, value] of process.argv.includes('--cast') || process.argv.includes('--usage') || process.argv.includes('--memories') || process.argv.includes('--events') || process.argv.includes('--edges') ? [] : [['/characters', { name: '検証キャラ', profile: '保存済みプロフィール' }], ['/nodes', { title: '検証シーン', beat: '保存済みの本文。' }]]) {
     const response = await fetch(base + path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(value) })
     if (!response.ok) throw new Error(await response.text())
   }
@@ -197,6 +197,32 @@ store.save_chat_messages(chat['id'], [
   await win.loadFile(join(root, 'out/renderer/index.html'))
   trace('page loaded')
   const js = (source) => win.webContents.executeJavaScript(source)
+  // 検証用の作品(scripts/fixtures/example-work.json。人物 3・場所 2・設定資料 1・シーン 4・章 3)を、外部の LLM の口(MCP と同じ
+  // /external/call)で空のライブラリへ入れる。人物・場所は名前で書いてあるので、登録して得た ID に読み替える
+  const seedExample = async () => {
+    const example = JSON.parse(require('node:fs').readFileSync(join(root, 'scripts/fixtures/example-work.json'), 'utf8'))
+    const tool = async (name, args) => {
+      const response = await fetch(base + '/external/call', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name, arguments: { ...args, reason: '検証用の作品を入れる' } }) })
+      const answer = await response.json()
+      if (!answer.ok) throw new Error(name + ': ' + answer.error)
+      return answer.result
+    }
+    const chars = {}, places = {}, scenes = {}
+    for (const c of example.characters) chars[c.name] = (await tool('create_character', c)).entity_id
+    for (const p of example.places) places[p.name] = (await tool('create_place', { name: p.name, place_description: p.description, atmosphere: p.atmosphere })).entity_id
+    for (const d of example.documents) await tool('create_setting_document', d)
+    let after = (await (await fetch(base + '/graph')).json()).nodes.find((n) => n.kind === 'start').id
+    for (const [index, scene] of example.scenes.entries()) {
+      const elapsed = index > 0 ? scene.elapsed : null
+      const events = (scene.events ?? []).map((e) => ({ ...e, ...(e.who ? { who: chars[e.who] } : {}), ...(e.toward ? { toward: chars[e.toward] } : {}) }))
+      after = scenes[scene.title] = (await tool('insert_scene', { after_id: after, title: scene.title, beat: scene.beat, emotional_core: scene.emotional_core, cast: scene.cast.map((n) => chars[n]),
+        location: scene.location ? places[scene.location] : null, elapsed_unit: elapsed?.unit ?? 'unset', ...(elapsed?.count ? { elapsed_count: elapsed.count } : {}), events })).node_id
+    }
+    for (const chapter of example.chapters) await tool('create_chapter', { title: chapter.title, node_ids: chapter.scenes.map((t) => scenes[t]) })
+    const reset = await fetch(base + '/layout/reset', { method: 'POST' })
+    if (!reset.ok) throw new Error(await reset.text())
+    return example
+  }
   const click = async (label) => {
     // 文字の無いアイコンのボタン(送信の ↑ など)は aria-label で探す
     await js(`(() => { const visible = [...document.querySelectorAll('button')].filter(e => e.getClientRects().length); const el = visible.find(e => e.textContent.trim() === ${JSON.stringify(label)}) ?? visible.find(e => e.getAttribute('aria-label') === ${JSON.stringify(label)}); if (!el) throw new Error('ボタンがありません: ' + ${JSON.stringify(label)}); el.click() })()`)
@@ -392,54 +418,6 @@ store.save_chat_messages(chat['id'], [
     win.destroy()
     return
   }
-  if (process.argv.includes('--import')) {
-    // 設定の「取り込み」: 完成例(docs/reference/import-example.json)を、空のライブラリへ取り込む
-    const { readFileSync } = require('node:fs')
-    const example = JSON.parse(readFileSync(join(root, 'docs/reference/import-example.json'), 'utf8'))
-    const choose = (data) => js(`(() => {const input=document.querySelector('input[aria-label="取り込み JSON のファイル"]');const dt=new DataTransfer();dt.items.add(new File([${JSON.stringify(JSON.stringify(data))}],'work.json',{type:'application/json'}));input.files=dt.files;input.dispatchEvent(new Event('change',{bubbles:true}))})()`)
-    const result = `document.querySelector('[data-import-result]')`
-    const waitResult = async () => { for (let i = 0; i < 40; i++) { if (await js(`!!${result}`)) return; await pause(100) } }
-    await js(`document.querySelector('button[aria-label="設定"]').click()`)
-    await pause(400)
-    await click('取り込み')
-    await pause(400)
-    await assert(`document.body.textContent.includes('import-format.md') && !${result} && document.body.textContent.includes('今開いているライブラリ(作品)に保存します')`, '取り込みのページに説明があり、ファイルを選ぶまでは結果を出さない')
-    // 誤りのあるファイル: 取り込むボタンは出さず、誤りの一覧と、貼り返すためのコピーを出す
-    const broken = JSON.parse(JSON.stringify(example))
-    broken.scenes[1].location = '山の上'
-    broken.scenes[2].cast.push('田中')
-    await choose(broken)
-    await waitResult()
-    await assert(`(() => {const r=${result};const items=[...r.querySelectorAll('li')].map(e=>e.textContent);return r.dataset.importResult==='errors' && items.length===2 && items.some(t=>t.includes('「橋のひび」') && t.includes('「山の上」が places にありません')) && items.some(t=>t.includes('「田中」が characters にありません')) && r.textContent.includes('誤りが 2 件あります') && [...r.querySelectorAll('button')].map(e=>e.textContent.trim()).join('|')==='誤りをコピー'})()`, '誤りのあるファイルでは、場所と直し方の分かる誤りの一覧を出し、取り込むボタンは出さない')
-    writeFileSync(join(target, 'import-errors.png'), (await win.webContents.capturePage()).toPNG())
-    if ((await (await fetch(base + '/graph')).json()).nodes.some((n) => !n.kind)) errors.push('検査だけでシーンが書き込まれた')
-    else console.log('PASS 検査だけでは何も書き込まない')
-    // 正しいファイル: 件数を確かめてから取り込む
-    await choose(example)
-    for (let i = 0; i < 40; i++) { if (await js(`${result}?.dataset.importResult==='ok'`)) break; await pause(100) }
-    await assert(`(() => {const r=${result};return r.dataset.importResult==='ok' && r.textContent.includes('「北の橋(完成例)」') && r.textContent.includes('キャラクター 3 / 場所 2 / 設定資料 1 / 章 3 / シーン 4 / イベント 17') && !r.querySelector('li') && [...r.querySelectorAll('button')].some(e=>e.textContent.trim()==='取り込む')})()`, '正しいファイルでは件数の要約と「取り込む」を出す')
-    writeFileSync(join(target, 'import-ready.png'), (await win.webContents.capturePage()).toPNG())
-    await js(`[...${result}.querySelectorAll('button')].find(e=>e.textContent.trim()==='取り込む').click()`)
-    for (let i = 0; i < 80; i++) { if (await js(`[...document.querySelectorAll('.react-flow__node')].some(e=>e.textContent.includes('第一幕'))`)) break; await pause(150) }
-    await pause(500)
-    for (let i = 0; i < 40; i++) { if (await js(`document.body.textContent.includes('取り込みました(キャラクター 3')`)) break; await pause(150) }
-    await assert(`!document.querySelector('input[aria-label="取り込み JSON のファイル"]') && !!document.querySelector('.react-flow').getClientRects().length && [...document.querySelectorAll('.react-flow__node')].filter(e=>/第.幕/.test(e.textContent)).length===3 && document.body.textContent.includes('取り込みました(キャラクター 3')`, '取り込むと画面を読み直して構造の画面に戻り、取り込んだ章が並び、結果を知らせる')
-    await assert(`(() => {const x=(t)=>{const e=[...document.querySelectorAll('.react-flow__node')].find(n=>n.textContent.includes(t));return e?e.getBoundingClientRect().x:NaN};const xs=[x('はじまり'),x('第一幕'),x('第二幕'),x('第三幕'),x('結末')];return xs.every((v,i)=>i===0 || v>xs[i-1])})()`, 'キャンバスは はじまり → 第一幕 → 第二幕 → 第三幕 → 結末 の順に並ぶ')
-    writeFileSync(join(target, 'import-done.png'), (await win.webContents.capturePage()).toPNG())
-    const graph = await (await fetch(base + '/graph')).json()
-    const scenes = graph.nodes.filter((n) => !n.kind)
-    const characters = await (await fetch(base + '/characters')).json()
-    const snapshots = (await (await fetch(base + '/snapshots')).json()).snapshots
-    if (!(scenes.length === 4 && characters.length === 3 && scenes.reduce((sum, n) => sum + n.events.length, 0) === 17 && snapshots.some((x) => x.label.startsWith('取り込みの前: 北の橋')))) errors.push('取り込んだ内容が期待と違う: ' + JSON.stringify({ scenes: scenes.length, characters: characters.length, snapshots: snapshots.map((x) => x.label) }))
-    else console.log('PASS シーン4・キャラクター3・イベント17が登録され、取り込みの前のスナップショットがある')
-    await click('資料庫')
-    await pause(500)
-    await assert(`['アヤ','ケン','老技師','港','北の橋','測量組合'].every(name => document.body.textContent.includes(name))`, '資料庫に、取り込んだキャラクター・場所・設定資料が出る')
-    if (errors.length) throw new Error(errors.join('\n'))
-    console.log('Screenshots: ' + target)
-    win.destroy()
-    return
-  }
   if (process.argv.includes('--external')) {
     // 外部の LLM(MCP。docs/design/mcp.md): 外から書き込むと 2 秒ごとの確認で画面が読み直し、設定に登録の書き方と変更の一覧が出る
     const call = async (name, args) => {
@@ -508,9 +486,7 @@ store.save_chat_messages(chat['id'], [
   if (process.argv.includes('--cast')) {
     // キャラクタービュー(人物別の出番表): 完成例を取り込んで、人物ごとのセル・章の帯・選択の連動を確かめる
     const { readFileSync } = require('node:fs')
-    const example = JSON.parse(readFileSync(join(root, 'docs/reference/import-example.json'), 'utf8'))
-    const applied = await fetch(base + '/import/apply', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ data: example }) })
-    if (!applied.ok) throw new Error(await applied.text())
+    const example = await seedExample()
     // 取り込みは画面を読む前に済ませたので、読み直して反映する(executeJavaScript で reload すると
     // 画面が消えて約束が戻らないので、webContents 側で行う)
     await new Promise((done) => { win.webContents.once('did-finish-load', () => done()); win.webContents.reload() })
@@ -662,9 +638,7 @@ store.save_chat_messages(chat['id'], [
   if (process.argv.includes('--memories')) {
     // 人物の状態の Memories: 続けて同じシーンから得た記憶は 1 枚のカードにまとまり、そのシーンの挿絵を先頭に 1 回だけ出す
     const { readFileSync } = require('node:fs')
-    const example = JSON.parse(readFileSync(join(root, 'docs/reference/import-example.json'), 'utf8'))
-    const applied = await fetch(base + '/import/apply', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ data: example }) })
-    if (!applied.ok) throw new Error(await applied.text())
+    const example = await seedExample()
     // 1・3・4 番目のシーンにだけ挿絵(アプリのアイコン)を付ける(第二幕は挿絵のあるシーンと無いシーンが混ざる)
     const graph = await (await fetch(base + '/graph')).json()
     const idOf = (title) => graph.nodes.find((n) => n.title === title).id
@@ -763,9 +737,7 @@ store.save_chat_messages(chat['id'], [
   if (process.argv.includes('--events')) {
     // 詳細欄のシーンの Events: 記憶 / 関係 / 事実 / その他 の見出しで分け、件数 0 の見出しは出さない
     const { readFileSync } = require('node:fs')
-    const example = JSON.parse(readFileSync(join(root, 'docs/reference/import-example.json'), 'utf8'))
-    const applied = await fetch(base + '/import/apply', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ data: example }) })
-    if (!applied.ok) throw new Error(await applied.text())
+    const example = await seedExample()
     await new Promise((done) => { win.webContents.once('did-finish-load', () => done()); win.webContents.reload() })
     for (let i = 0; i < 60; i++) { if (await js(`[...document.querySelectorAll('.react-flow__node')].some(e=>e.textContent.includes('第一幕'))`)) break; await pause(200) }
     await pause(400)
@@ -834,9 +806,7 @@ store.save_chat_messages(chat['id'], [
   if (process.argv.includes('--usage')) {
     // 資料庫の「出番の図」(SceneUsage): 人物は登場するシーン、場所は使われている場面(引き継ぎを含む)を正史の順に並べ、分岐は別の行。クリックでフローチャートへ
     const { readFileSync } = require('node:fs')
-    const example = JSON.parse(readFileSync(join(root, 'docs/reference/import-example.json'), 'utf8'))
-    const applied = await fetch(base + '/import/apply', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ data: example }) })
-    if (!applied.ok) throw new Error(await applied.text())
+    const example = await seedExample()
     const post = async (path, body) => { const r = await fetch(base + path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }); if (!r.ok) throw new Error(await r.text()); return r.json() }
     const graph0 = await (await fetch(base + '/graph')).json()
     const chars = await (await fetch(base + '/characters')).json()
@@ -881,9 +851,7 @@ store.save_chat_messages(chat['id'], [
   if (process.argv.includes('--edges')) {
     // フローチャートの線とカード: 正史でない線・カードも破線にせず、線は色と太さで分ける(2026-10-19 ユーザー判断)
     const { readFileSync } = require('node:fs')
-    const example = JSON.parse(readFileSync(join(root, 'docs/reference/import-example.json'), 'utf8'))
-    const applied = await fetch(base + '/import/apply', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ data: example }) })
-    if (!applied.ok) throw new Error(await applied.text())
+    const example = await seedExample()
     const graph0 = await (await fetch(base + '/graph')).json()
     const parent = graph0.nodes.find((n) => n.title === example.scenes[1].title).id
     const branch = await fetch(base + '/nodes', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ title: '別の道', beat: '橋を迂回する。', parent_id: parent }) })

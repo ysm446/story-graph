@@ -1,7 +1,7 @@
 """外部の LLM(MCP)が書くイベントと章のまとめの、検査と変換(docs/design/mcp.md §7)。
 
 外部の LLM には書きやすい形(memory / relation / fact / retire)で書いてもらい、ここで内部の type / payload へ
-変換する。形は取り込み JSON(importer.py)と同じ考え方だが、人物は名前ではなく ID で指す
+変換する。形は、削除した取り込み JSON(docs/design/import-json.md)と同じ考え方だが、人物は名前ではなく ID で指す
 (MCP では read_library で ID が分かり、cast など他のツールも ID で揃っているため。名前で来ても読み替える)。
 """
 
@@ -17,7 +17,7 @@ _KEYS = {
     "retire": {"type", "who", "reason"},
 }
 
-# ツールの説明文に入れる、質の目安(取り込み JSON の仕様書 §5.4 と同じ内容)
+# ツールの説明文に入れる、質の目安(削除した取り込み JSON の仕様書から引き継いだ内容)
 GUIDE = (
     "イベントの形: "
     '{"type":"memory","who":人物ID,"text":記憶の内容,"importance":0〜1,"emotion":-1〜1} / '
