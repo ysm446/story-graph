@@ -1161,6 +1161,7 @@ async def system_resources() -> dict[str, Any]:
 class ExternalCallIn(BaseModel):
     name: str
     arguments: dict[str, Any] | None = None
+    library: str | None = None  # 橋がライブラリで相手を固定しているときのフォルダ。違うライブラリを開いていたら断る
 
 
 @app.get("/external/tools")
@@ -1172,19 +1173,20 @@ async def external_tool_list() -> dict[str, Any]:
 @app.post("/external/call")
 async def external_call(body: ExternalCallIn) -> dict[str, Any]:
     """ツールを 1 つ実行する。ツールの失敗は 200 のまま {"ok": false, "error": …} で返す。"""
-    return await external_tools.call(store, body.name, body.arguments, on_delete=_schedule_audio_gc)
+    return await external_tools.call(store, body.name, body.arguments, on_delete=_schedule_audio_gc,
+                                     expect_library=body.library)
 
 
 @app.get("/external/status")
 async def external_status() -> dict[str, Any]:
     """外部の LLM が書き込んだ回数と、最後の変更。画面が 2 秒ごとに見て、変わっていたら読み直す(mcp.md §9)。"""
-    return external_tools.status()
+    return external_tools.status(store)
 
 
 @app.get("/external/changes")
 async def external_changes() -> dict[str, Any]:
     """外部の LLM による直近の変更(理由つき。sidecar を再起動すると消える)。"""
-    return {"changes": external_tools.recent_changes()}
+    return {"changes": external_tools.recent_changes(store)}
 
 
 @app.get("/external/setup")

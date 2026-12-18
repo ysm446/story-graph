@@ -471,7 +471,7 @@ store.save_chat_messages(chat['id'], [
     await pause(400)
     await click('外部の LLM(MCP)')
     for (let i = 0; i < 40; i++) { if (await js(`document.querySelectorAll('pre').length >= 2`)) break; await pause(100) }
-    await assert(`(() => {const pres=[...document.querySelectorAll('pre')].map(e=>e.textContent);return pres.length===2 && pres[0].startsWith('claude mcp add story-graph -- ') && pres[0].includes('mcp_bridge.py') && pres[1].includes('"mcpServers"') && !document.body.textContent.includes('保存先:')})()`, '設定の「外部の LLM(MCP)」に、登録のコマンドと設定ファイルの書き方を出す(保存先の説明は出さない)')
+    await assert(`(() => {const pres=[...document.querySelectorAll('pre')].map(e=>e.textContent);return pres.length===2 && pres[0].startsWith('claude mcp add --scope user story-graph -- ') && pres[0].includes('mcp_bridge.py') && pres[1].includes('"mcpServers"') && !document.body.textContent.includes('保存先:')})()`, '設定の「外部の LLM(MCP)」に、登録のコマンドと設定ファイルの書き方を出す(保存先の説明は出さない)')
     await assert(`(() => {const rows=[...document.querySelectorAll('.settings-card .rounded-lg')].map(e=>e.textContent);return document.body.textContent.includes('外部からの直近の変更(2件)') && rows[0].includes('insert_scene') && rows[0].includes('外部のシーン') && rows[0].includes('検証でシーンを足す') && rows[1].includes('create_character')})()`, '直近の変更を新しい順に、変えたものと理由つきで並べる')
     writeFileSync(join(target, 'external-settings.png'), (await win.webContents.capturePage()).toPNG())
     const saved = (await (await fetch(base + '/graph')).json()).nodes.find((n) => n.title === '外部のシーン')

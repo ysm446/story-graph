@@ -48,3 +48,70 @@ def test_tools_are_listed_without_a_running_app():
     assert {"get_beats", "insert_scene", "set_scene_events", "list_pending"} <= tools
     # 橋の組み立てが、sidecar 無しで通る
     assert mcp_bridge.build_server(mcp_bridge.Bridge()) is not None
+
+
+def bridge_with(monkeypatch, handler, found, library=""):
+    """handler(request) が sidecar の代わりに応える橋。found は、探すたびに順に返す相手の URL。"""
+    import httpx
+    monkeypatch.setenv("STORY_GRAPH_MCP_LIBRARY", library)
+    bridge = mcp_bridge.Bridge()
+    bridge.client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    urls = iter(found)
+
+    async def find_sidecar(client, env=None):
+        url = next(urls)
+        if isinstance(url, Exception):
+            raise url
+        return url
+
+    monkeypatch.setattr(mcp_bridge, "find_sidecar", find_sidecar)
+    return bridge
+
+
+def test_pinned_library_is_sent_and_mismatch_searches_again(monkeypatch):
+    import json
+
+    import httpx
+    seen = []
+
+    def handler(request):
+        body = json.loads(request.content)
+        seen.append((request.url.port, body.get("library")))
+        if request.url.port == 8765:  # 繋いだ後で、別のライブラリへ切り替わった相手
+            return httpx.Response(200, json={"ok": False, "mismatch": True, "error": "違うライブラリ"})
+        return httpx.Response(200, json={"ok": True, "result": {}})
+
+    bridge = bridge_with(monkeypatch, handler, ["http://127.0.0.1:8765", "http://127.0.0.1:8766"], library="D:/work/a")
+    assert asyncio.run(bridge.call("get_beats", None))["ok"]
+    assert seen == [(8765, "D:/work/a"), (8766, "D:/work/a")] and bridge.base_url == "http://127.0.0.1:8766"
+    # 固定していなければ library は送らない
+    bridge = bridge_with(monkeypatch, handler, ["http://127.0.0.1:8766"])
+    asyncio.run(bridge.call("get_beats", {}))
+    assert seen[-1] == (8766, None)
+    # 探し直しても固定したライブラリが無ければ、その案内を返す
+    gone = mcp_bridge.BridgeError("見つかりません")
+    bridge = bridge_with(monkeypatch, handler, ["http://127.0.0.1:8765", gone], library="D:/work/a")
+    with pytest.raises(mcp_bridge.BridgeError, match="見つかりません"):
+        asyncio.run(bridge.call("get_beats", {}))
+
+
+def test_undelivered_call_retries_once_and_lost_reply_does_not(monkeypatch):
+    import httpx
+    calls = []
+
+    def handler(request):
+        calls.append(request.url.port)
+        if request.url.port == 8765:
+            raise httpx.ConnectTimeout("届かない", request=request)
+        if request.url.port == 8766:
+            raise httpx.ReadTimeout("返事が来ない", request=request)
+        return httpx.Response(200, text="<html>別のサービス</html>")
+
+    # 届く前の失敗は、探し直して 1 回だけやり直す。届いた後の失敗(書けたか分からない)はやり直さない
+    bridge = bridge_with(monkeypatch, handler, ["http://127.0.0.1:8765", "http://127.0.0.1:8766"])
+    with pytest.raises(mcp_bridge.BridgeError, match="反映されているかもしれません"):
+        asyncio.run(bridge.call("patch_scene", {}))
+    assert calls == [8765, 8766]
+    bridge = bridge_with(monkeypatch, handler, ["http://127.0.0.1:8767"])
+    with pytest.raises(mcp_bridge.BridgeError, match="読めませんでした"):
+        asyncio.run(bridge.call("get_beats", {}))

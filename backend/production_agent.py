@@ -578,7 +578,9 @@ async def apply_edit(store: Store, base_url: str, name: str, args: dict, before_
             for nid in connection["affected_ids"]:
                 affected.update(candidate.subtree_order(nid))
             for nid in affected:
-                added_errors = set(candidate.validate(nid)) - set(store.validate(nid))
+                # 検証は 1 シーンごとに根からの状態を畳むので重い。変更後に誤りが無いシーンでは、変更前と比べるまでもない
+                errors = candidate.validate(nid)
+                added_errors = set(errors) - set(store.validate(nid)) if errors else set()
                 if added_errors:
                     raise ValueError(f"接続変更後のシーン {nid} に矛盾: " + "; ".join(sorted(added_errors)))
         if name in ("delete_scene", "reconnect_scene"):
@@ -591,7 +593,8 @@ async def apply_edit(store: Store, base_url: str, name: str, args: dict, before_
                 raise ValueError("シーンの検証に失敗: " + "; ".join(errors))
             # 後ろのシーンに新しい矛盾を作らないか(退場させた人物が後で登場する、など)。接続変更と同じ点検
             for nid in candidate.subtree_order(node_id):
-                added_errors = set(candidate.validate(nid)) - set(store.validate(nid)) if nid != node_id else set()
+                errors = candidate.validate(nid) if nid != node_id else []
+                added_errors = set(errors) - set(store.validate(nid)) if errors else set()
                 if added_errors:
                     title = (candidate.get_node(nid) or {}).get("title") or nid
                     raise ValueError(f"後ろのシーン「{title}」({nid})の検証に失敗: " + "; ".join(sorted(added_errors)))

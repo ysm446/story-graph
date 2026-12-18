@@ -135,11 +135,22 @@ def definitions() -> list[dict[str, Any]]:
 # 番号を見て、変わっていたら読み直す。直近の変更は、理由(reason)と一緒にメモリに持つ(再起動で消える)。
 
 _revision = {"story": 0, "library": 0}
-_changes: deque[dict[str, Any]] = deque(maxlen=50)
+_changes: deque[dict[str, Any]] = deque(maxlen=50)  # 各項目の root は、書いた先のライブラリ(外へは出さない)
 
 
-def status() -> dict[str, Any]:
-    return {**_revision, "last": _changes[-1] if _changes else None, "active": active()}
+def same_folder(a: str, b: str) -> bool:
+    return os.path.normcase(os.path.normpath(a)) == os.path.normcase(os.path.normpath(b))
+
+
+def _public(change: dict[str, Any]) -> dict[str, Any]:
+    return {k: v for k, v in change.items() if k != "root"}
+
+
+def status(store: Store) -> dict[str, Any]:
+    """番号はライブラリをまたいで進む(画面は切替のたびに読み直すので困らない)。last と active は、いま開いているライブラリのものだけ。"""
+    root = store.root or ""
+    last = next((c for c in reversed(_changes) if c["root"] == root), None)
+    return {**_revision, "last": _public(last) if last else None, "active": active(root)}
 
 
 # ---- いま触っている対象(§9.1) ----------------------------------------
@@ -149,24 +160,27 @@ def status() -> dict[str, Any]:
 # ACTIVE_SEC 何も来なければ「終わった」とみなす。
 
 ACTIVE_SEC = 30.0
-_activity: dict[str, Any] = {"seq": 0, "target": None, "tool": None, "at": 0.0}
+_activity: dict[str, Any] = {"seq": 0, "target": None, "tool": None, "at": 0.0, "root": ""}
 _LIBRARY_KINDS = {"character": "character", "place": "place", "setting_document": "setting_document"}
 
 
-def active() -> dict[str, Any] | None:
-    """作業中なら {seq, tool, target}。target は対象が 1 つに決まる呼び出しのときだけ入る(全体を読むだけなら None)。"""
-    if not _activity["seq"] or time.monotonic() - _activity["at"] > ACTIVE_SEC:
+def active(root: str) -> dict[str, Any] | None:
+    """作業中なら {seq, tool, target}。target は対象が 1 つに決まる呼び出しのときだけ入る(全体を読むだけなら None)。
+    別のライブラリを開いていたときの作業は、いまの画面には出さない。"""
+    if not _activity["seq"] or time.monotonic() - _activity["at"] > ACTIVE_SEC or _activity.get("root", "") != root:
         return None
     return {"seq": _activity["seq"], "tool": _activity["tool"], "target": _activity["target"]}
 
 
-def _touch(name: str, target: dict[str, Any] | None, keep: bool = False) -> None:
+def _touch(root: str, name: str, target: dict[str, Any] | None, keep: bool = False) -> None:
     """呼び出しを 1 つ記録する。keep=True なら、対象が決まらないときに前の対象を残す。"""
+    if _activity.get("root", "") != root:
+        _activity.update(target=None, tool=None)  # 前のライブラリの対象は引き継がない
     if target is None and keep:
         target = _activity["target"]
     if target != _activity["target"] or name != _activity["tool"]:
         _activity["seq"] += 1
-    _activity.update(target=target, tool=name, at=time.monotonic())
+    _activity.update(target=target, tool=name, at=time.monotonic(), root=root)
     if not _activity["seq"]:
         _activity["seq"] = 1
 
@@ -213,15 +227,18 @@ def _target(store: Store, name: str, args: dict[str, Any], result: dict[str, Any
     return None
 
 
-def recent_changes() -> list[dict[str, Any]]:
-    return list(_changes)
+def recent_changes(store: Store) -> list[dict[str, Any]]:
+    """いま開いているライブラリへの直近の変更(古い順)。"""
+    root = store.root or ""
+    return [_public(c) for c in _changes if c["root"] == root]
 
 
-def _record(name: str, title: str | None, reason: str | None) -> None:
+def _record(root: str, name: str, title: str | None, reason: str | None) -> None:
     _revision["story"] += 1
     if name in _LIBRARY_WRITE:
         _revision["library"] += 1
-    _changes.append({"at": datetime.now(timezone.utc).isoformat(), "tool": name, "title": title or "", "reason": reason or ""})
+    _changes.append({"at": datetime.now(timezone.utc).isoformat(), "tool": name, "title": title or "", "reason": reason or "",
+                     "root": root})
 
 
 def setup() -> dict[str, Any]:
@@ -231,7 +248,9 @@ def setup() -> dict[str, Any]:
     return {
         "command": python,
         "args": [script],
-        "claude_code": f'claude mcp add story-graph -- "{python}" "{script}"',
+        # --scope user: どのフォルダで開いた Claude Code からも使える。既定(local)は、コマンドを実行したフォルダのプロジェクトにだけ
+        # 登録され、別のフォルダで開くとツールが出ない。書き込み先はアプリで開いているライブラリで、フォルダとは関係がない
+        "claude_code": f'claude mcp add --scope user story-graph -- "{python}" "{script}"',
         "json": json.dumps({"mcpServers": {"story-graph": {"command": python, "args": [script]}}}, ensure_ascii=False, indent=2),
     }
 
@@ -296,8 +315,7 @@ async def _write(store: Store, name: str, args: dict[str, Any]) -> tuple[dict[st
         if group is None:
             raise ValueError(f"指定した章がありません: {args.get('chapter_id')}")
         events = external_events.convert_digest(store, group, args.get("summaries"))
-        old = {external_events._same(e): e["id"] for e in group.get("digest_events") or []}
-        events = [{**e, **({"id": old[external_events._same(e)]} if external_events._same(e) in old else {})} for e in events]
+        events = external_events.inherit_ids(group.get("digest_events") or [], events)
         saved = store.save_group_digest(group["id"], events)
         return ({"action": name, "chapter_id": group["id"], "title": group["title"],
                  "summaries": len(events), "digest_stale": bool(saved["digest_stale"])}, group["title"])
@@ -344,9 +362,18 @@ async def _write(store: Store, name: str, args: dict[str, Any]) -> tuple[dict[st
     return result, payload.get("title")
 
 
-async def call(store: Store, name: str, args: Any, on_delete=None) -> dict[str, Any]:
-    """ツールを 1 つ実行する。失敗は例外にせず {"ok": False, "error": …} で返す(外部の LLM が読んで直せるように)。"""
+async def call(store: Store, name: str, args: Any, on_delete=None, expect_library: str | None = None) -> dict[str, Any]:
+    """ツールを 1 つ実行する。失敗は例外にせず {"ok": False, "error": …} で返す(外部の LLM が読んで直せるように)。
+
+    expect_library は、橋がライブラリで相手を固定しているとき(STORY_GRAPH_MCP_LIBRARY)のフォルダ。
+    アプリが別のライブラリへ切り替わっていたら、読み書きの前に断る(mismatch=True。橋が相手を探し直す)。
+    """
     info = library(store)
+    root = info["root"]
+    if expect_library and not same_folder(expect_library, root):
+        return {"ok": False, "library": info, "mismatch": True,
+                "error": f"アプリが開いているライブラリ「{info['name']}」は、固定したライブラリ({expect_library})ではありません。"
+                         "アプリで固定したライブラリを開いてください"}
     if name not in READ_TOOLS and name not in WRITE_TOOLS:
         return {"ok": False, "library": info, "error": f"そのツールはありません: {name}"}
     if args is None:
@@ -362,15 +389,18 @@ async def call(store: Store, name: str, args: Any, on_delete=None) -> dict[str, 
         gate.inflight += 1  # 制作の開始(gate.begin)は、進行中の書き込みが終わるのを待つ
     try:
         # 対象が 1 つに決まらない読み取り(全体の一覧・検索)では、前の対象を残したまま作業中の印だけ延ばす
-        _touch(name, _target(store, name, args), keep=not writing)
+        _touch(root, name, _target(store, name, args), keep=not writing)
         if not writing:
             return {"ok": True, "library": info, "result": _read(store, name, args)}
         await snapshots.auto(store, SNAPSHOT_LABEL, SNAPSHOT_INTERVAL_SEC)
         if gate.active:
             raise ValueError("アプリの制作チャットが作業を始めました。終わってから書き込んでください")
+        if (store.root or "") != root:
+            # スナップショットを待つ間に切り替わった。保存したのも、結果に添える名前も前のライブラリなので書かない
+            raise ValueError("アプリのライブラリが切り替わりました。書き込んでいません。読み直してから、もう一度呼んでください")
         result, title = await _write(store, name, args)
-        _record(name, title, args.get("reason"))
-        _touch(name, _target(store, name, args, result))  # 新しく作ったものは、結果の ID で指し直す。削除したら対象なし
+        _record(root, name, title, args.get("reason"))
+        _touch(root, name, _target(store, name, args, result))  # 新しく作ったものは、結果の ID で指し直す。削除したら対象なし
         if on_delete is not None and (name == "delete_scene" or name in _LIBRARY_WRITE):
             on_delete()
         return {"ok": True, "library": info, "result": result}

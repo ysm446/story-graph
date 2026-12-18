@@ -60,6 +60,11 @@ def _text(value: Any) -> str | None:
     return value.strip() if isinstance(value, str) and value.strip() else None
 
 
+def _present(item: dict[str, Any]) -> dict[str, Any]:
+    """null の項目は、書かなかったものとして扱う(任意の項目を null で埋めて送るクライアントがある)。"""
+    return {k: v for k, v in item.items() if v is not None}
+
+
 def _number(value: Any) -> bool:
     return isinstance(value, (int, float)) and not isinstance(value, bool)
 
@@ -78,6 +83,8 @@ def convert(store, events: Any, cast: list[str] | None = None) -> tuple[list[dic
     if not isinstance(events, list):
         raise ValueError("events は配列で指定してください")
     ids, by_name, listing = _characters(store)
+    # cast は名前で来ることがある(production_agent._validate_args が後で ID に読み替える)。who は ID に直して比べるので揃える
+    cast = [by_name.get(c, c) for c in cast if isinstance(c, str)] if cast else cast
     errors: list[str] = []
     warnings: list[str] = []
     out: list[dict[str, Any]] = []
@@ -87,6 +94,7 @@ def convert(store, events: Any, cast: list[str] | None = None) -> tuple[list[dic
         if not isinstance(event, dict):
             errors.append(f"{where}: {{ }} のオブジェクトにしてください")
             continue
+        event = _present(event)
         kind = event.get("type")
         if kind not in _KEYS:
             errors.append(f'{where}: "type" は {" / ".join(_KEYS)} のいずれかにしてください')
@@ -195,6 +203,18 @@ def merge(existing: list[dict[str, Any]], converted: list[dict[str, Any]], sourc
     return result
 
 
+def inherit_ids(old: list[dict[str, Any]], events: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """中身が前と同じイベントに、前の ID を引き継がせる(章のまとめ用)。同じ中身が複数あっても、1 つの ID は 1 回しか使わない。"""
+    unused: dict[tuple[str, str], list[str]] = {}
+    for event in old:
+        unused.setdefault(_same(event), []).append(event["id"])
+    result = []
+    for event in events:
+        ids = unused.get(_same(event))
+        result.append({**event, "id": ids.pop(0)} if ids else event)
+    return result
+
+
 def to_external(event: dict[str, Any]) -> dict[str, Any]:
     """保存済みのイベントを、書きやすい形で返す(get_events 用)。書きやすい形に無い型は内部の形のまま返す。"""
     kind, payload = event["type"], event["payload"]
@@ -262,6 +282,7 @@ def convert_digest(store, group: dict[str, Any], summaries: Any) -> list[dict[st
         if not isinstance(item, dict):
             errors.append(f"{where}: {{ }} のオブジェクトにしてください")
             continue
+        item = _present(item)
         for key in sorted(set(item) - {"who", "text", "importance"}):
             errors.append(f'{where}: 不明な項目 "{key}" があります(使える項目: importance, text, who)')
         who = _text(item.get("who"))

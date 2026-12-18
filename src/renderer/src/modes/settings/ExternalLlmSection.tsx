@@ -94,7 +94,8 @@ export default function ExternalLlmSection(): React.JSX.Element {
             'Claude Code に登録',
             setup.claude_code,
             'このコマンドをコピーします。ターミナルで 1 回実行すると、Claude Code から使えるようになります',
-            'ターミナルで 1 回実行します。登録したあと Claude Code を開き直すと、story-graph のツールが使えます。'
+            'ターミナルで 1 回実行します。登録したあと Claude Code を開き直すと、どのフォルダで開いても story-graph のツールが使えます。' +
+              '決まったフォルダで開いたときだけ使うなら、--scope user を外して、そのフォルダで実行します。'
           )}
           {snippet(
             'json',

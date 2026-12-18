@@ -21,7 +21,7 @@ def store(tmp_path, monkeypatch):
     monkeypatch.setattr(production, "gate", production.ProductionGate())
     monkeypatch.setattr(external_tools, "_revision", {"story": 0, "library": 0})
     external_tools._changes.clear()
-    monkeypatch.setattr(external_tools, "_activity", {"seq": 0, "target": None, "tool": None, "at": 0.0})
+    monkeypatch.setattr(external_tools, "_activity", {"seq": 0, "target": None, "tool": None, "at": 0.0, "root": ""})
 
     async def no_snapshot(*args, **kwargs):
         pass
@@ -92,7 +92,7 @@ def test_reads_cover_whole_story_and_report_library(store):
     failed = call(store, "get_beats", node_ids=["missing"])
     assert not failed["ok"] and "missing" in failed["error"]
     assert not call(store, "no_such_tool")["ok"]
-    assert external_tools.status()["story"] == 0  # 読み取りは番号を進めない
+    assert external_tools.status(store)["story"] == 0  # 読み取りは番号を進めない
 
 
 def test_insert_scene_with_events_writes_both_without_local_llm(store):
@@ -104,7 +104,7 @@ def test_insert_scene_with_events_writes_both_without_local_llm(store):
     assert result["events_status"] is None and node["events_status"] is None
     assert [(e["type"], e["source"]) for e in node["events"]] == [("memory_add", "external")]
     assert "beat" not in result and "scene" not in result  # 書いた本文をそのまま返さない
-    status = external_tools.status()
+    status = external_tools.status(store)
     assert status["story"] == 1 and status["library"] == 0
     assert status["last"]["title"] == "橋の上" and status["last"]["reason"] == "旅の途中を足す"
 
@@ -158,7 +158,7 @@ def test_event_errors_are_reported_together_and_nothing_is_saved(store):
     assert not failed["ok"]
     for text in ("nobody", "同じ人物", "-1〜1", '"key"', '"type"'):
         assert text in failed["error"]
-    assert store.graph() == before and external_tools.status()["story"] == 0
+    assert store.graph() == before and external_tools.status(store)["story"] == 0
     assert not call(store, "set_scene_events", node_id="first", events=[])["ok"]  # reason が無い
     marker = next(n["id"] for n in before["nodes"] if n["kind"] == "start")
     assert not call(store, "set_scene_events", node_id=marker, events=[], reason="x")["ok"]
@@ -186,7 +186,7 @@ def test_update_scene_without_beat_and_stale_mark(store):
 def test_library_and_chapter_tools_and_digest(store):
     created = ok(store, "create_character", name="リン", profile="灯台守", reason="新しい人物")
     assert created["entity_id"] in store.known_char_ids()
-    status = external_tools.status()
+    status = external_tools.status(store)
     assert status["library"] == 1 and status["story"] == 1
     assert not call(store, "create_character", name="リン", reason="重複")["ok"]
     chapter = ok(store, "create_chapter", title="第一幕", node_ids=["first", "last"], reason="まとめる")
@@ -248,7 +248,7 @@ def test_api_endpoints_and_middleware(store, monkeypatch):
             status = (await client.get("/external/status")).json()
             assert status["story"] == 1 and status["last"]["title"] == "出発"
             setup = (await client.get("/external/setup")).json()
-            assert setup["args"][0].endswith("mcp_bridge.py") and "claude mcp add story-graph" in setup["claude_code"]
+            assert setup["args"][0].endswith("mcp_bridge.py") and "claude mcp add --scope user story-graph -- " in setup["claude_code"]
             assert (await client.get("/external/changes")).json()["changes"][0]["reason"] == "試す"
             # 制作中: 読み取りは 200 で通り、書き込みは口の中で断る(409 にはしない)
             production.gate.active = True
@@ -276,35 +276,97 @@ def test_external_events_convert_shapes(store):
 
 
 def test_active_target_follows_calls_and_expires(store, monkeypatch):
-    assert external_tools.status()["active"] is None
+    assert external_tools.status(store)["active"] is None
     ok(store, "get_beats")  # 全体を読むだけでは、対象は決まらない
-    first = external_tools.status()["active"]
+    first = external_tools.status(store)["active"]
     assert first["tool"] == "get_beats" and first["target"] is None
     ok(store, "get_beats", node_ids=["first"])
-    assert external_tools.status()["active"]["target"] == {"kind": "scene", "id": "first", "title": "出発"}
+    assert external_tools.status(store)["active"]["target"] == {"kind": "scene", "id": "first", "title": "出発"}
     ok(store, "read_chapters")  # 対象の無い読み取りは、前の対象を残す
-    kept = external_tools.status()["active"]
+    kept = external_tools.status(store)["active"]
     assert kept["target"]["id"] == "first" and kept["tool"] == "read_chapters"
     ok(store, "read_library", kind="character", id="ken")
-    assert external_tools.status()["active"]["target"] == {"kind": "character", "id": "ken", "title": "ケン"}
+    assert external_tools.status(store)["active"]["target"] == {"kind": "character", "id": "ken", "title": "ケン"}
     # 新しく作ったものは、作ったものを指す。seq は対象かツールが変わるたびに進む
-    before = external_tools.status()["active"]["seq"]
+    before = external_tools.status(store)["active"]["seq"]
     created = ok(store, "insert_scene", after_id="first", title="橋の上", beat="アヤは橋を測る。", cast=["aya"],
                  location=None, elapsed_unit="unset", reason="足す")
-    current = external_tools.status()["active"]
+    current = external_tools.status(store)["active"]
     assert current["target"] == {"kind": "scene", "id": created["node_id"], "title": "橋の上"} and current["seq"] > before
     chapter = ok(store, "create_chapter", title="第一幕", node_ids=["first"], reason="まとめる")
-    assert external_tools.status()["active"]["target"] == {"kind": "chapter", "id": chapter["entity_id"], "title": "第一幕"}
+    assert external_tools.status(store)["active"]["target"] == {"kind": "chapter", "id": chapter["entity_id"], "title": "第一幕"}
     made = ok(store, "create_setting_document", title="測量組合", body="本文", reason="資料")
-    assert external_tools.status()["active"]["target"]["kind"] == "setting_document"
-    assert external_tools.status()["active"]["target"]["id"] == made["entity_id"]
+    assert external_tools.status(store)["active"]["target"]["kind"] == "setting_document"
+    assert external_tools.status(store)["active"]["target"]["id"] == made["entity_id"]
     # 削除したら対象は無くなる(作業中の印は残る)
     ok(store, "delete_scene", node_id=created["node_id"], reason="消す")
-    gone = external_tools.status()["active"]
+    gone = external_tools.status(store)["active"]
     assert gone["tool"] == "delete_scene" and gone["target"] is None
     # 失敗した呼び出しも「いまそこを触ろうとした」として残る
     call(store, "patch_scene", node_id="last", mode="replace", old_text="無い文", text="x", reason="試す")
-    assert external_tools.status()["active"]["target"]["id"] == "last"
+    assert external_tools.status(store)["active"]["target"]["id"] == "last"
     # 最後の呼び出しから時間が経つと、作業は終わったとみなす
     monkeypatch.setattr(external_tools.time, "monotonic", lambda: external_tools._activity["at"] + external_tools.ACTIVE_SEC + 1)
-    assert external_tools.status()["active"] is None
+    assert external_tools.status(store)["active"] is None
+
+
+def test_cast_by_name_and_null_fields_are_accepted(store):
+    # cast を名前で書いても、ID で書いたイベントに「cast に居ない」の注意を付けない
+    result = ok(store, "insert_scene", after_id="first", title="橋の上", beat="アヤは北の橋を測り、ケンに手紙を書く。", cast=["アヤ"],
+                location=None, elapsed_unit="unset", reason="足す",
+                events=[{"type": "memory", "who": "aya", "text": "橋を測った", "emotion": None, "importance": None}])
+    assert "warnings" not in result
+    event = store.get_node(result["node_id"])["events"][0]
+    assert event["payload"]["emotion"] == 0.0 and event["payload"]["importance"] == 0.5  # null は省略と同じ
+    _, warnings = external_events.convert(store, [{"type": "memory", "who": "ken", "text": "x"}], ["アヤ"])
+    assert len(warnings) == 1
+
+
+def test_digest_ids_stay_unique_when_summaries_repeat(store):
+    chapter_id = ok(store, "create_chapter", title="第一幕", node_ids=["first"], reason="まとめる")["entity_id"]
+    same = [{"who": "aya", "text": "港を出た。"}, {"who": "aya", "text": "港を出た。", "importance": None}]
+    ok(store, "set_chapter_digest", chapter_id=chapter_id, summaries=same, reason="書く")
+    first = [e["id"] for e in store.get_group(chapter_id)["digest_events"]]
+    ok(store, "set_chapter_digest", chapter_id=chapter_id, summaries=same, reason="同じものをもう一度")
+    again = [e["id"] for e in store.get_group(chapter_id)["digest_events"]]
+    assert len(set(again)) == 2 and again == first  # 同じ中身は ID を引き継ぐが、1 つの ID を 2 回は使わない
+
+
+def test_pinned_library_is_checked_on_every_call(store):
+    def pinned(folder, tool, **args):
+        return asyncio.run(external_tools.call(store, tool, args, expect_library=folder))
+
+    assert pinned(store.root.upper() + "/", "get_beats")["ok"]  # 大文字小文字・末尾の区切りの違いは同じフォルダ
+    for tool, args in (("get_beats", {}), ("patch_scene", {"node_id": "first", "mode": "append", "text": "追記。", "reason": "試す"})):
+        refused = pinned("D:/work/other", tool, **args)
+        assert not refused["ok"] and refused["mismatch"] is True and "港の話" in refused["error"]
+    assert external_tools.status(store)["story"] == 0 and external_tools.status(store)["active"]["tool"] == "get_beats"
+
+
+def test_write_is_refused_when_library_switches_during_snapshot(store, monkeypatch):
+    original = store.root
+
+    async def switch(target, label, interval):
+        target.root = original + "-別の作品"  # スナップショットを待つ間に、アプリがライブラリを切り替えた
+
+    monkeypatch.setattr(snapshots, "auto", switch)
+    before = store.get_node("first")["beat"]
+    refused = call(store, "patch_scene", node_id="first", mode="append", text="追記。", reason="試す")
+    assert not refused["ok"] and "切り替わりました" in refused["error"]
+    assert store.get_node("first")["beat"] == before and production.gate.inflight == 0
+
+
+def test_changes_and_activity_are_shown_per_library(store):
+    ok(store, "patch_scene", node_id="first", mode="append", text="追記。", reason="この作品の変更")
+    assert [c["reason"] for c in external_tools.recent_changes(store)] == ["この作品の変更"]
+    assert "root" not in external_tools.recent_changes(store)[0] and "root" not in external_tools.status(store)["last"]
+    original, store.root = store.root, store.root + "-別の作品"
+    try:
+        status = external_tools.status(store)
+        # 番号は進んだまま(画面は切替で読み直す)。別の作品の変更と対象は出さない
+        assert status["story"] == 1 and status["last"] is None and status["active"] is None
+        assert external_tools.recent_changes(store) == []
+        ok(store, "read_chapters")  # 対象の無い読み取りで、前の作品の対象を引き継がない
+        assert external_tools.status(store)["active"]["target"] is None
+    finally:
+        store.root = original

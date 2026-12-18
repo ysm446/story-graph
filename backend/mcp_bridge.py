@@ -34,8 +34,11 @@ import external_tools  # noqa: E402
 # Electron が sidecar を起動するときに探すのと同じ範囲(src/main/index.ts)
 PORT_START = 8765
 PORT_COUNT = 20
-PROBE_TIMEOUT_SEC = 1.0
-CALL_TIMEOUT_SEC = 180.0  # 最初の書き込みはスナップショットを取るので長めに待つ
+# 探すとき: 待ち受けていないポートへの接続は、Windows では断られるまで 2 秒ほど掛かる。待ち受けていれば
+# 接続そのものは一瞬で済むので、接続だけ短く切る(sidecar が忙しくて返事が遅いぶんは 1 秒まで待つ)
+PROBE_TIMEOUT = httpx.Timeout(1.0, connect=0.25)
+# 呼び出し: 最初の書き込みはスナップショットを取るので長めに待つ。接続は、相手が消えていたらすぐ探し直す
+CALL_TIMEOUT = httpx.Timeout(180.0, connect=2.0)
 
 NOT_RUNNING = "story-graph が起動していません。アプリを起動してから、もう一度呼んでください。"
 
@@ -44,13 +47,9 @@ class BridgeError(RuntimeError):
     pass
 
 
-def _same_folder(a: str, b: str) -> bool:
-    return os.path.normcase(os.path.normpath(a)) == os.path.normcase(os.path.normpath(b))
-
-
 async def _probe(client: httpx.AsyncClient, port: int) -> dict[str, Any] | None:
     try:
-        response = await client.get(f"http://127.0.0.1:{port}/health", timeout=PROBE_TIMEOUT_SEC)
+        response = await client.get(f"http://127.0.0.1:{port}/health", timeout=PROBE_TIMEOUT)
         health = response.json()
     except (httpx.HTTPError, ValueError):
         return None
@@ -72,7 +71,7 @@ async def find_sidecar(client: httpx.AsyncClient, env: dict[str, str] | None = N
         ports = list(range(PORT_START, PORT_START + PORT_COUNT))
     found = [item for item in await asyncio.gather(*(_probe(client, port) for port in ports)) if item]
     if pinned_library:
-        found = [item for item in found if _same_folder(item["library"], pinned_library)]
+        found = [item for item in found if external_tools.same_folder(item["library"], pinned_library)]
         if not found:
             raise BridgeError(f"ライブラリ「{pinned_library}」を開いている story-graph が見つかりません。"
                               "アプリでそのライブラリを開いてください(固定は STORY_GRAPH_MCP_LIBRARY)。")
@@ -91,16 +90,18 @@ class Bridge:
         # 相手は 127.0.0.1 だけ。プロキシの環境変数は見ない
         self.client = httpx.AsyncClient(trust_env=False)
         self.base_url: str | None = None
+        # ライブラリで固定しているときは、呼び出しのたびに相手にも確かめさせる(繋いだ後にアプリがライブラリを切り替えることがある)
+        self.library = (os.environ.get("STORY_GRAPH_MCP_LIBRARY") or "").strip()
 
     async def call(self, name: str, arguments: dict[str, Any] | None) -> dict[str, Any]:
         """ツールを転送する。相手が消えていたら(アプリの再起動でポートが変わるなど)、探し直して 1 回だけやり直す。"""
+        body = {"name": name, "arguments": arguments or {}, **({"library": self.library} if self.library else {})}
         for attempt in range(2):
             if self.base_url is None:
                 self.base_url = await find_sidecar(self.client)
             try:
-                response = await self.client.post(f"{self.base_url}/external/call",
-                                                  json={"name": name, "arguments": arguments or {}}, timeout=CALL_TIMEOUT_SEC)
-            except httpx.ConnectError:
+                response = await self.client.post(f"{self.base_url}/external/call", json=body, timeout=CALL_TIMEOUT)
+            except (httpx.ConnectError, httpx.ConnectTimeout):
                 self.base_url = None  # 届く前に失敗したので、やり直しても二重に書かない
                 if attempt:
                     raise BridgeError(NOT_RUNNING)
@@ -113,7 +114,16 @@ class Bridge:
                 raise BridgeError("起動中の story-graph が古く、外部の LLM の口がありません。アプリを再起動してください。")
             if response.status_code >= 400:
                 raise BridgeError(f"story-graph がエラーを返しました(HTTP {response.status_code}): {response.text[:500]}")
-            return response.json()
+            try:
+                answer = response.json()
+            except ValueError:
+                answer = None
+            if not isinstance(answer, dict):
+                raise BridgeError("story-graph からの返事を読めませんでした。書き込みは反映されているかもしれません。読み直して確かめてください。")
+            if answer.get("mismatch") and not attempt:
+                self.base_url = None  # 相手は読み書きの前に断っている。固定したライブラリを開いている相手を探し直す
+                continue
+            return answer
         raise BridgeError(NOT_RUNNING)
 
 
