@@ -24,7 +24,9 @@ const IMAGE_REQUEST = /(画像|イラスト|絵|アイコン|立ち絵|ポート
  * 実行として送った依頼の応答(完了報告)の後には出さない。
  */
 export function productionSuggestions(messages: ContextMessage[], selection: ProductionSelectedNode[],
-  chapter: { id: string; title: string } | null = null, proceedFallback = true): ProductionSuggestion[] {
+  chapter: { id: string; title: string } | null = null, proceedFallback = true,
+  /** 選択中のシーンの清書の目安の字数(シーンの指定、無ければ共通の設定。0 = 指定なし) */
+  sceneChars = 0): ProductionSuggestion[] {
   const reverseUser = [...messages].reverse().findIndex((message) => message.role === 'user')
   const lastUser = reverseUser < 0 ? -1 : messages.length - 1 - reverseUser
   const recent = messages.slice(lastUser + 1)
@@ -70,6 +72,28 @@ export function productionSuggestions(messages: ContextMessage[], selection: Pro
     if (!changes.length) result.push(settings
       ? { label: '今の設定案を資料庫に保存', execute: true, text: '画面の選択ではなく、この会話の直前の回答でまとめた設定案を、設定資料として保存してください。既存の同名資料があれば内容を確認し、指定外の内容を維持してください。新規資料は「構想」としてください。' }
       : { label: '直前の案の別案を考える', execute: false, text: '画面の選択ではなく、この会話の直前の回答で示した案について、別の方向性を提案してください。作品はまだ変更しないでください。' })
+  }
+  // シーンを1つだけ選んでいるときは、本文を整える案・肉付けする案を相談で出させる(2026-12-20)。
+  // 書き換えは「この案で進めて」で反映する2段階にする。枠が余ったときだけ出るよう最後に足す
+  const scene = selection.length === 1 && selection[0].kind === null ? selection[0] : null
+  if (scene) {
+    const target = `次のシーンの本文について、案を出してください。対象はこのシーンに固定し、送信時の選択が変わっていても変更しないでください。
+・${scene.title}（ID: ${scene.id}）`
+    const keep = '前後のシーン（接続 prev / next）とのつながりは保ってください。'
+    const pending = '保存内容はまだ変更しないでください。'
+    result.push({
+      label: `「${scene.title}」の文章を整える`, execute: false,
+      text: `${target}
+本文を読みやすく整えてください。直すのは重複、冗長な言い回し、文の順序、読みにくい箇所に絞ってください。出来事、台詞の意味、登場人物、視点は変えず、${keep}
+整えた本文の全文と、主に直した点を短く示してください。${pending}`
+    })
+    const length = sceneChars > 0 ? `分量は目安の${sceneChars}字を大きく超えないようにしてください。` : '分量は今の本文の1.5倍程度までにしてください。'
+    result.push({
+      label: `「${scene.title}」に肉付けする`, execute: false,
+      text: `${target}
+本文の描写を厚くしてください。足してよいのは情景や五感の描写、人物の仕草や表情、心の動き、間です。新しい出来事、筋に関わる台詞、登場人物、後の展開を先取りする情報は足さないでください。今の出来事、台詞の意味、視点は変えず、${keep}${length}
+肉付けした本文の全文と、主に足した箇所を短く示してください。${pending}`
+    })
   }
   return result.slice(0, 3)
 }

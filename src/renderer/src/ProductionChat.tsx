@@ -6,7 +6,7 @@ import ProductionPreviewPanel from './ProductionPreviewPanel'
 import AutoTextarea from './AutoTextarea'
 import { sentHistory, submitOnEnter, useInputHistory } from './useInputHistory'
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { chatApi, isAbortError, productionApi, reextractNodesStream, type ChatSummary, type ProductionInstruction, type ProductionPolicy, type ProductionOperation, type ProductionSelectedNode, type ProductionView, type ProductionViewRequest, type ProductionPlan, type ProductionStep, type ProductionUndo } from './api'
+import { api, chatApi, isAbortError, productionApi, reextractNodesStream, type ChatSummary, type ProductionInstruction, type ProductionPolicy, type ProductionOperation, type ProductionSelectedNode, type ProductionView, type ProductionViewRequest, type ProductionPlan, type ProductionStep, type ProductionUndo } from './api'
 import { Markdown } from './Markdown'
 import { showStatusNotice } from './statusNotice'
 import { setProductionPreview } from './productionPreview'
@@ -337,7 +337,20 @@ export default function ProductionChat({ beforeExecute, onChanged, onFollowTarge
   const suggesting = dynamicState === 'loading'
   // 固定の「この案で進めて」は、LLM の候補が無いときの代わり。取得中に出すと、押す瞬間に LLM の候補と
   // 入れ替わって別の実行を押しかねないので、結果が出るまで出さない
-  const suggestions = productionSuggestions(messages, selection, chapter, dynamicState === 'none' || dynamicState === 'unavailable')
+  // 「肉付けする」に添える目安の字数。シーンの指定が無ければ共通の設定(清書の分量)を使う
+  const selectedScene = selection.length === 1 && selection[0].kind === null ? nodes.find((node) => node.id === selection[0].id) : undefined
+  const [commonChars, setCommonChars] = useState(0)
+  useEffect(() => {
+    if (!selectedScene?.id) return
+    let alive = true
+    api.getSettings().then((settings) => {
+      const chars = Number(settings.reader_target_chars)
+      if (alive) setCommonChars(Number.isFinite(chars) && chars > 0 ? Math.round(chars) : 0)
+    }).catch(() => { /* 読めなければ字数を添えない(今の本文の 1.5 倍までの目安になる) */ })
+    return () => { alive = false }
+  }, [selectedScene?.id])
+  const sceneChars = selectedScene ? (selectedScene.target_chars || commonChars) : 0
+  const suggestions = productionSuggestions(messages, selection, chapter, dynamicState === 'none' || dynamicState === 'unavailable', sceneChars)
   const [suggestTick, setSuggestTick] = useState(0)
   const suggestHandled = useRef(0)
   const suggestAbort = useRef<AbortController | null>(null)
