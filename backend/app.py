@@ -1215,7 +1215,7 @@ async def get_fixed_prompts() -> dict[str, str]:
     return {
         "generation": generation.GENERATION_RULES,
         "rendering": "\n".join(rendering.fixed_rules(False)),
-        "production_execute": production_agent.EXECUTE_RULES.strip(),
+        "production_execute": production_agent.execute_rules(None).strip(),
         "production_consult": production_agent.CONSULT_RULES.strip(),
     }
 
@@ -2779,6 +2779,8 @@ async def production_undo_run(body: ProductionUndoIn) -> dict[str, Any]:
     """制作の 1 回の作業を作業前のスナップショットへ戻す(production_undo)。成功したらフロントはリロードする。"""
     if production_agent.gate.active:
         raise HTTPException(409, "制作中は元に戻せません。終了を待ってください")
+    if production_agent.gate.inflight > 1:
+        raise HTTPException(409, "ほかの処理が終わってから元に戻してください")
     try:
         result = production_undo.undo(store, body.chat_id, body.snapshot_id)
     except ValueError as e:

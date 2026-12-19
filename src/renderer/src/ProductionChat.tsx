@@ -10,7 +10,7 @@ import { api, chatApi, isAbortError, productionApi, reextractNodesStream, type C
 import { Markdown } from './Markdown'
 import { showStatusNotice } from './statusNotice'
 import { setProductionPreview } from './productionPreview'
-import { cancelTask, enqueueTask, notifyGraphChanged, setNodeBusy, useTask } from './tasks'
+import { cancelTask, enqueueTask, notifyGraphChanged, setNodeBusy, useAnyTask, useTask } from './tasks'
 import { frameSetter } from './frameSetter'
 import type { Group, Snapshot, StoryNode } from './types'
 import { Icon } from './icons'
@@ -90,10 +90,12 @@ function TimelineItem({ color, label, time, children, pulse = false }: {
   )
 }
 
+const isAnyTask = (): boolean => true
+
 /** 発言の一覧。入力や進捗表示のたびに全発言を描き直さないよう、発言が変わったときだけ更新する。
  *  作者の発言は右寄せの吹き出し、制作側(読み取り・操作・報告)は時系列の線と丸で並べる。 */
-const MessageList = memo(function MessageList({ messages, nodes, groups, busy, onUndo }: {
-  messages: Message[]; nodes: StoryNode[]; groups: Group[]; busy: boolean; onUndo: (undo: ProductionUndo) => void
+const MessageList = memo(function MessageList({ messages, nodes, groups, busy, undoDisabled, onUndo }: {
+  messages: Message[]; nodes: StoryNode[]; groups: Group[]; busy: boolean; undoDisabled: boolean; onUndo: (undo: ProductionUndo) => void
 }): React.JSX.Element {
   return (
     <>
@@ -101,10 +103,10 @@ const MessageList = memo(function MessageList({ messages, nodes, groups, busy, o
         if (m.undo) return (
           <TimelineItem key={i} time={m.created_at} color="var(--text-faint)" label="元に戻す">
             <p className="text-[12px]" style={{ color: 'var(--text-dim)' }}>{m.content}</p>
-            {!m.undo.undone && <button type="button" onClick={() => onUndo(m.undo!)} disabled={busy}
+            {!m.undo.undone && <button type="button" onClick={() => onUndo(m.undo!)} disabled={busy || undoDisabled}
               className="mt-1.5 rounded-md border px-2 py-0.5 text-[11px] disabled:opacity-50"
               style={{ borderColor: 'var(--border-strong)', color: 'var(--text-dim)' }}
-              data-tip="作業前のスナップショットへ戻します(ライブラリ全体の復元。戻す前の状態は「復元の前」として自動保存されます)">
+              data-tip={undoDisabled && !busy ? 'イベントの作り直しなど、ほかの処理が終わってから元に戻せます' : '作業前のスナップショットへ戻します(ライブラリ全体の復元。戻す前の状態は「復元の前」として自動保存されます)'}>
               この作業を元に戻す
             </button>}
           </TimelineItem>
@@ -507,9 +509,11 @@ export default function ProductionChat({ beforeExecute, onChanged, onFollowTarge
     } finally { setSwitching(false) }
   }
 
+  const anyTaskBusy = useAnyTask(isAnyTask)
+
   /** 作業単位の取り消し。作業前のスナップショットへ戻し、ライブラリ切替と同じ作法で全体を読み直す */
   const undoRun = useCallback(async (undo: ProductionUndo): Promise<void> => {
-    if (!chatId || busy) return
+    if (!chatId || busy || anyTaskBusy) return
     if (!(await askConfirm(
       `この作業の変更 ${undo.changes} 件を取り消し、作業前の状態に戻しますか?
 ` +
@@ -519,7 +523,7 @@ export default function ProductionChat({ beforeExecute, onChanged, onFollowTarge
     productionApi.undo(chatId, undo.snapshot_id)
       .then(() => window.location.reload())
       .catch((e) => setError(String(e)))
-  }, [chatId, busy])
+  }, [chatId, busy, anyTaskBusy])
 
   /** text を渡すと入力欄の代わりにその文面を送る(候補のボタン用) */
   const send = (execute: boolean, text = input): void => {
@@ -749,7 +753,7 @@ export default function ProductionChat({ beforeExecute, onChanged, onFollowTarge
         {messages.length === 0 && !live && !busy && <p className="px-2 pb-2 pt-6 text-center text-[12px] leading-relaxed" style={{ color: 'var(--text-faint)' }}>
           全体の接続関係と資料庫のキャラクター・場所を参照できます。<br />相談するだけでは作品を変更しません。
         </p>}
-        <MessageList messages={messages} nodes={nodes} groups={groups} busy={busy} onUndo={undoRun} />
+        <MessageList messages={messages} nodes={nodes} groups={groups} busy={busy} undoDisabled={anyTaskBusy} onUndo={undoRun} />
         {live && <TimelineItem color="var(--text-dim)" label="制作" pulse><Markdown text={live} /></TimelineItem>}
         {/* 書いている途中の本文(未確定)。確定すると消え、同じ場所に操作の項目が入る */}
         <ProductionPreviewPanel nodes={nodes} />

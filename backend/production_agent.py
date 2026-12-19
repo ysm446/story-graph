@@ -322,6 +322,7 @@ class ProductionMiddleware:
                 {"detail": "制作中です。シーンの手動編集は制作チャットで切り替えてください。別の生成やライブラリ切替は制作終了後に操作してください"},
                 status_code=409,
             )(scope, receive, send)
+        was_active = gate.active
         if writing:
             gate.inflight += 1
         try:
@@ -329,7 +330,7 @@ class ProductionMiddleware:
         finally:
             if writing:
                 gate.inflight -= 1
-            if writing and path == "/production/send":
+            if writing and path == "/production/send" and not was_active:
                 gate.active = False
 
 
@@ -444,7 +445,7 @@ def _elapsed_args(args):
     return {"elapsed_unit": unit, "elapsed_count": count}
 
 
-def _validate_args(store, name, args):
+def _validate_args(store, name, args, *, allow_empty_beat=False):
     if not isinstance(args, dict):
         raise ValueError("引数はオブジェクトで指定してください")
     if not isinstance(args.get("reason"), str) or not args["reason"].strip():
@@ -459,7 +460,7 @@ def _validate_args(store, name, args):
         if args.get("mode") not in ("scene", "branch") or not isinstance(args.get("parent_id"), str):
             raise ValueError("つなぎ替えにはparent_idとmode（scene/branch）が必要です")
     if name not in ("delete_scene", "reconnect_scene"):
-        if not isinstance(args.get("beat"), str) or not args["beat"].strip():
+        if not isinstance(args.get("beat"), str) or (not allow_empty_beat and not args["beat"].strip()):
             raise ValueError("シーン本文が必要です")
         if "cast" in args:
             # 名前で指定されたら ID に読み替える(ベンチで 31B が場所を名前や "null" の文字列で送った)
@@ -497,7 +498,7 @@ def _validate_args(store, name, args):
 
 
 async def apply_edit(store: Store, base_url: str, name: str, args: dict, before_commit=None, policy=None, versions=None,
-                     infer=True, extract=True, continuity=True, events=None, source="llm"):
+                     infer=True, extract=True, continuity=True, events=None, source="llm", allow_empty_beat=False):
     """コピーで生成・検証を済ませ、成功した本文とイベントだけを同期的に確定する。
 
     infer=False なら、新しいシーンの経過・場所の推測(infer_and_record)を呼び出し側に任せる。
@@ -528,7 +529,7 @@ async def apply_edit(store: Store, base_url: str, name: str, args: dict, before_
         args = _patch_args(store, args)
         # 確定・履歴・画面通知は既存の編集と共通。全文はサーバー側で組み立てる。
         name = "update_scene"
-    original = _validate_args(store, name, args)
+    original = _validate_args(store, name, args, allow_empty_beat=allow_empty_beat)
     if name == "update_scene" and not from_patch and "beat" in args:
         # 全文置換で既存の内容の大半が失われる編集は、明示の rewrite が無ければ保存しない。
         production_guard.check_rewrite(original.get("beat") or "", args["beat"], bool(args.get("rewrite")))
@@ -865,11 +866,11 @@ def build_messages(store, history, message, execute, policy, previous_checkpoint
     system += chat_rules.prompt(store)
     system += SELECTION_RULES
     system += production_plan.prompt_text(plan)
+    system += production_memory.prompt(store, previous_checkpoint, allow_write=execute)
+    system += "\n作者が画面で指定した変更条件（最優先）: " + policy.describe()
     if any(m.get("instruction", {}).get("run_id") == run_id and m.get("instruction", {}).get("status") == "reflected" for m in history):
         system += ("実行記録にある変更はすでに確定しています。方針変更だけを理由に取り消してはいけません。"
                    "『ここまでの場面は残す』と指示されたら、追加済みの場面も含めて削除・統合・置き換えで失わせず、指定された残りの作業だけを進めてください。")
-    system += production_memory.prompt(store, previous_checkpoint, allow_write=execute)
-    system += "\n作者が画面で指定した変更条件（最優先）: " + policy.describe()
     system += cancelled_text
     # 各ステップで最新図を作り、本文を含むツール結果は直近だけ保持する。
     # step は読み取りの手順の記録(画面の時系列用)。LLM へ渡す会話には入れない。
@@ -1435,6 +1436,7 @@ async def stream(store: Store, base_url: str, chat_id: str | None, message: str,
         history.append({"role": "assistant", "content": f"作業を停止しました: {e}"})
         yield _sse({"error": str(e)})
     finally:
+        store.rollback_quietly()  # 例外や中断で未コミットの変更が残っていれば破棄してから履歴を保存する
         run.close()  # 未反映の指示を「未反映のまま終了」にしてから記録する。
         offer_undo()
         if checkpoint_started:

@@ -135,3 +135,58 @@ def test_state_before_is_parent_state(store, client):
             assert (await c.get("/nodes/missing/state_before")).status_code == 404
 
     asyncio.run(check())
+
+
+def test_fixed_prompts_expand_group_rules(client):
+    async def check():
+        async with client as c:
+            res = await c.get("/prompts/fixed")
+            assert res.status_code == 200
+            data = res.json()
+            assert "{group_rules}" not in data["production_execute"]
+
+    asyncio.run(check())
+
+
+def test_production_undo_rejects_when_other_write_is_inflight(store, client, monkeypatch):
+    import production_agent
+
+    monkeypatch.setattr(production_agent, "gate", production_agent.ProductionGate())
+    production_agent.gate.inflight = 1  # ほかに進行中の処理(後追いイベント作り直し等)がある
+
+    async def check():
+        async with client as c:
+            res = await c.post("/production/undo", json={"chat_id": "c1", "snapshot_id": "s1"})
+            assert res.status_code == 409
+            assert "ほかの処理" in res.json()["detail"]
+
+    asyncio.run(check())
+
+
+def test_production_stream_rolls_back_uncommitted_changes_on_error(store, monkeypatch):
+    import production_agent
+    import production_plan
+    import snapshots
+
+    monkeypatch.setattr(production_agent, "gate", production_agent.ProductionGate())
+
+    async def fake_snap(s, label, kind="manual"):
+        return {"id": "snap-1", "label": label}
+
+    async def fail_plan(*args, **kwargs):
+        # 未コミットの変更を残したまま例外が起きる状況を模擬
+        store.conn.execute("UPDATE nodes SET title = '壊れたタイトル' WHERE id = 'a'")
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(snapshots, "create_async", fake_snap)
+    monkeypatch.setattr(production_plan, "make", fail_plan)
+
+    async def run():
+        events = []
+        async for chunk in production_agent.stream(store, "http://x", None, "編集して", True, lambda: None):
+            events.append(chunk)
+        return events
+
+    before_title = store.get_node("a")["title"]
+    asyncio.run(run())
+    assert store.get_node("a")["title"] == before_title

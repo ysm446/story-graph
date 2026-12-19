@@ -10,6 +10,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import copy
 import json
 import os
@@ -136,6 +137,7 @@ def definitions() -> list[dict[str, Any]]:
 
 _revision = {"story": 0, "library": 0}
 _changes: deque[dict[str, Any]] = deque(maxlen=50)  # 各項目の root は、書いた先のライブラリ(外へは出さない)
+_write_lock = asyncio.Lock()  # 並列で届いた MCP 書き込みを直列化する(スナップショット競合と DB 書き込みの交差を防ぐ)
 
 
 def same_folder(a: str, b: str) -> bool:
@@ -306,7 +308,7 @@ async def _write(store: Store, name: str, args: dict[str, Any]) -> tuple[dict[st
         # 本文は変えないので、update_scene の経路(コピー上で検証してから確定)にイベントだけを渡す
         events = external_events.merge(node["events"], converted, SOURCE)
         await production_agent.apply_edit(store, "", "update_scene", {"node_id": node["id"], "beat": node["beat"], "reason": reason},
-                                          infer=False, extract=False, continuity=False, events=events, source=SOURCE)
+                                          infer=False, extract=False, continuity=False, events=events, source=SOURCE, allow_empty_beat=True)
         return ({"action": name, "node_id": node["id"], "title": node["title"], "events": len(events),
                  "events_status": store.get_node(node["id"])["events_status"],
                  **({"warnings": warnings} if warnings else {})}, node["title"])
@@ -331,9 +333,11 @@ async def _write(store: Store, name: str, args: dict[str, Any]) -> tuple[dict[st
         for key in ("location", "elapsed_unit"):
             if key not in args:
                 raise ValueError(f"{key} を指定してください(場所を引き継ぐなら location: null、経過を決められないなら elapsed_unit: \"unset\")")
+    allow_empty_beat = False
     if name == "update_scene" and "beat" not in args:
         node = _scene(store, args.get("node_id"))
         args["beat"] = node["beat"]
+        allow_empty_beat = True
     if "events" in args:
         if name not in ("insert_scene", "branch_scene", "update_scene"):
             raise ValueError("events は insert_scene / branch_scene / update_scene で指定できます")
@@ -350,7 +354,7 @@ async def _write(store: Store, name: str, args: dict[str, Any]) -> tuple[dict[st
         if problems:
             raise ValueError("保存できないイベントがあります: " + " / ".join(problems))
     payload = await production_agent.apply_edit(store, "", name, args, infer=False, extract=False, continuity=False,
-                                                events=events, source=SOURCE)
+                                                events=events, source=SOURCE, allow_empty_beat=allow_empty_beat)
     result = {k: v for k, v in payload.items() if k not in ("scene", "previous_beat")}
     if name != "delete_scene":
         node = store.get_node(payload["node_id"])
@@ -392,18 +396,23 @@ async def call(store: Store, name: str, args: Any, on_delete=None, expect_librar
         _touch(root, name, _target(store, name, args), keep=not writing)
         if not writing:
             return {"ok": True, "library": info, "result": _read(store, name, args)}
-        await snapshots.auto(store, SNAPSHOT_LABEL, SNAPSHOT_INTERVAL_SEC)
-        if gate.active:
-            raise ValueError("アプリの制作チャットが作業を始めました。終わってから書き込んでください")
-        if (store.root or "") != root:
-            # スナップショットを待つ間に切り替わった。保存したのも、結果に添える名前も前のライブラリなので書かない
-            raise ValueError("アプリのライブラリが切り替わりました。書き込んでいません。読み直してから、もう一度呼んでください")
-        result, title = await _write(store, name, args)
-        _record(root, name, title, args.get("reason"))
-        _touch(root, name, _target(store, name, args, result))  # 新しく作ったものは、結果の ID で指し直す。削除したら対象なし
-        if on_delete is not None and (name == "delete_scene" or name in _LIBRARY_WRITE):
-            on_delete()
-        return {"ok": True, "library": info, "result": result}
+        async with _write_lock:
+            if gate.active:
+                raise ValueError("アプリの制作チャットが作業中です。終わってから書き込んでください(読み取りはできます)")
+            if (store.root or "") != root:
+                raise ValueError("アプリのライブラリが切り替わりました。書き込んでいません。読み直してから、もう一度呼んでください")
+            await snapshots.auto(store, SNAPSHOT_LABEL, SNAPSHOT_INTERVAL_SEC)
+            if gate.active:
+                raise ValueError("アプリの制作チャットが作業を始めました。終わってから書き込んでください")
+            if (store.root or "") != root:
+                # スナップショットを待つ間に切り替わった。保存したのも、結果に添える名前も前のライブラリなので書かない
+                raise ValueError("アプリのライブラリが切り替わりました。書き込んでいません。読み直してから、もう一度呼んでください")
+            result, title = await _write(store, name, args)
+            _record(root, name, title, args.get("reason"))
+            _touch(root, name, _target(store, name, args, result))  # 新しく作ったものは、結果の ID で指し直す。削除したら対象なし
+            if on_delete is not None and (name == "delete_scene" or name in _LIBRARY_WRITE):
+                on_delete()
+            return {"ok": True, "library": info, "result": result}
     except (ValueError, KeyError, RuntimeError, TypeError) as error:
         store.rollback_quietly()
         message = str(error) if not isinstance(error, KeyError) else f"対象がありません: {error.args[0] if error.args else ''}"

@@ -28,8 +28,9 @@ if TYPE_CHECKING:  # store は gc_assets からこちらを呼ぶので、実行
 
 MAX_AUTO = 30
 
-# 契機ごとの最終実行時刻(スロットル用。プロセス内でよい)
+# 契機ごとの最終実行時刻と実行中ガード(スロットル用。プロセス内でよい)
 _last_auto: dict[tuple[str, str], float] = {}
+_auto_inflight: set[tuple[str, str]] = set()
 
 
 def _snapshot_dir(root: str) -> Path:
@@ -193,13 +194,18 @@ async def auto(store: Store, label: str, min_interval_sec: float = 60.0) -> None
         return
     key = (root, label)
     now = time.monotonic()
+    if key in _auto_inflight:
+        return
     if min_interval_sec > 0 and now - _last_auto.get(key, float("-inf")) < min_interval_sec:
         return
+    _auto_inflight.add(key)
     try:
         await create_async(store, label, kind="auto")
-        _last_auto[key] = now
+        _last_auto[key] = time.monotonic()
     except Exception as e:  # noqa: BLE001
         print(f"[snapshots] 自動スナップショットに失敗: {e}")
+    finally:
+        _auto_inflight.discard(key)
 
 
 def delete(store: Store, snap_id: str) -> bool:

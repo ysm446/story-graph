@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import json
+import math
 from typing import Any
 
 _KEYS = {
@@ -66,7 +67,7 @@ def _present(item: dict[str, Any]) -> dict[str, Any]:
 
 
 def _number(value: Any) -> bool:
-    return isinstance(value, (int, float)) and not isinstance(value, bool)
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
 
 
 def _characters(store) -> tuple[set[str], dict[str, str], str]:
@@ -161,7 +162,8 @@ def convert(store, events: Any, cast: list[str] | None = None) -> tuple[list[dic
         elif kind == "fact":
             if _text(event.get("key")) is None:
                 errors.append(f'{where}: "key" に事実の項目名が必要です')
-            if not isinstance(event.get("value"), (str, int, float, bool)):
+            val = event.get("value")
+            if not isinstance(val, (str, int, float, bool)) or (isinstance(val, float) and not math.isfinite(val)):
                 errors.append(f'{where}: "value" は文字列・数・true/false のいずれかにしてください')
             if "world" in event and not isinstance(event["world"], bool):
                 errors.append(f'{where}: "world" は true か false にしてください')
@@ -187,7 +189,9 @@ def merge(existing: list[dict[str, Any]], converted: list[dict[str, Any]], sourc
     - 作者が手で足したイベント(source="user")は残す(ローカルの作り直しと同じ扱い。generation.extract_events)
     - 中身が前と同じイベントは ID と出どころを引き継ぐ(章のまとめ・関係の理由からの参照を壊さない)
     """
-    unused = [e for e in existing if e["source"] != "user"]
+    # 同じ内容の既存イベント(作者が手で足したものを含む)は ID と出どころを引き継ぐ。
+    # user イベントを優先して照合し、外部 LLM が get_events の結果を書き戻しても作者イベントが乗っ取られないようにする。
+    unused = sorted((e for e in existing if e["type"] != "char_introduce"), key=lambda e: e["source"] != "user")
     result = []
     for event in converted:
         match = next((e for e in unused if _same(e) == _same(event)), None)
@@ -196,10 +200,8 @@ def merge(existing: list[dict[str, Any]], converted: list[dict[str, Any]], sourc
             result.append({"id": match["id"], "type": match["type"], "payload": match["payload"], "source": match["source"]})
         else:
             result.append({**event, "source": source})
-    written = {_same(e) for e in result}
     result += [{"id": e["id"], "type": e["type"], "payload": e["payload"], "source": "user"}
-               for e in existing
-               if e["source"] == "user" and e["type"] != "char_introduce" and _same(e) not in written]
+               for e in unused if e["source"] == "user"]
     return result
 
 

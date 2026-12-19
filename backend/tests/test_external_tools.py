@@ -370,3 +370,77 @@ def test_changes_and_activity_are_shown_per_library(store):
         assert external_tools.status(store)["active"]["target"] is None
     finally:
         store.root = original
+
+
+def test_parallel_writes_are_serialized_and_snapshot_once(store, monkeypatch):
+    # 並列で届いた MCP 書き込みが _write_lock で直列化され、スナップショットが二重起動しないこと
+    monkeypatch.setattr(snapshots, "_last_auto", {})
+    monkeypatch.setattr(snapshots, "_auto_inflight", set())
+    snap_calls = 0
+    active_snaps = 0
+    max_concurrent = 0
+
+    async def slow_create(target, label, kind="auto"):
+        nonlocal snap_calls, active_snaps, max_concurrent
+        snap_calls += 1
+        active_snaps += 1
+        max_concurrent = max(max_concurrent, active_snaps)
+        await asyncio.sleep(0.05)
+        active_snaps -= 1
+        return {"id": f"snap-{snap_calls}"}
+
+    monkeypatch.setattr(snapshots, "create_async", slow_create)
+    # fixture の no_snapshot を戻して本物の snapshots.auto を使う
+    import importlib
+    monkeypatch.setattr(snapshots, "auto", importlib.reload(snapshots).auto)
+    monkeypatch.setattr(snapshots, "create_async", slow_create)
+    monkeypatch.setattr(snapshots, "_last_auto", {})
+    monkeypatch.setattr(snapshots, "_auto_inflight", set())
+
+    async def run():
+        return await asyncio.gather(
+            external_tools.call(store, "create_character", {"name": "ミナ", "reason": "追加1"}),
+            external_tools.call(store, "create_character", {"name": "ソラ", "reason": "追加2"}),
+            external_tools.call(store, "create_character", {"name": "ハル", "reason": "追加3"}),
+        )
+
+    results = asyncio.run(run())
+    assert all(r["ok"] for r in results)
+    assert snap_calls == 1 and max_concurrent == 1
+
+
+def test_user_events_keep_source_and_id_when_echoed_back(store):
+    # get_events で読んだ作者イベント(source="user")をそのまま含めて set_scene_events で返しても、
+    # ID と source="user" が乗っ取られずに維持される
+    store.replace_events("first", [
+        {"type": "fact_set", "payload": {"scope": "world", "key": "天気", "value": "雪"}, "source": "user"},
+    ], source="user")
+    user_event_id = store.get_node("first")["events"][0]["id"]
+    read = ok(store, "get_events", node_id="first")["events"]
+    assert read[0]["by_author"] is True
+    echoed = [{k: v for k, v in e.items() if k != "by_author"} for e in read] + [
+        {"type": "memory", "who": "aya", "text": "雪が降ってきた"}
+    ]
+    ok(store, "set_scene_events", node_id="first", events=echoed, reason="記憶を足す")
+    saved = store.get_node("first")["events"]
+    fact = next(e for e in saved if e["type"] == "fact_set")
+    assert fact["id"] == user_event_id and fact["source"] == "user"
+    mem = next(e for e in saved if e["type"] == "memory_add")
+    assert mem["source"] == "external"
+
+
+def test_empty_beat_scene_allows_metadata_update_and_set_events(store):
+    store.append_node({"id": "empty", "title": "仮シーン", "beat": "", "cast": ["aya"]})
+    ok(store, "update_scene", node_id="empty", title="改題シーン", reason="タイトルだけ直す")
+    assert store.get_node("empty")["title"] == "改題シーン"
+    ok(store, "set_scene_events", node_id="empty", events=[{"type": "memory", "who": "aya", "text": "メモ"}], reason="イベントだけ書く")
+    assert len(store.get_node("empty")["events"]) == 1
+
+
+def test_non_finite_numbers_in_events_are_rejected(store):
+    bad_fact = call(store, "set_scene_events", node_id="first",
+                    events=[{"type": "fact", "world": True, "key": "k", "value": float("nan")}], reason="試す")
+    assert not bad_fact["ok"]
+    bad_inf = call(store, "set_scene_events", node_id="first",
+                   events=[{"type": "memory", "who": "aya", "text": "x", "importance": float("inf")}], reason="試す")
+    assert not bad_inf["ok"]
