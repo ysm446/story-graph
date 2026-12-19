@@ -20,9 +20,6 @@ log = logging.getLogger(__name__)
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
-# lm-graph のバイナリを流用(197MB あるためリポジトリにはコピーしない)。
-# settings の llama_server_path で上書き可能。
-DEFAULT_SERVER_PATH = r"D:\GitHub\lm-graph\bin\llama-server\b9496-win-cuda13-x64\llama-server.exe"
 DEFAULT_MODEL_PATH = str(REPO_ROOT / "models" / "gemma-4-31B-it-GGUF" / "gemma-4-31B-it-Q6_K.gguf")
 DEFAULT_PORT = 8080
 
@@ -108,10 +105,15 @@ class LlamaManager:
             return await self.start(settings)
 
     async def start(self, settings: dict[str, str]) -> str:
-        # 優先度: 設定の手入力パス > runtime/ 等に自動インストール済みのもの > lm-graph 流用の既定
+        # 優先度: 設定の手入力パス > runtime/ 等に自動インストール済みのもの
         import llama_installer
 
-        server_path = settings.get("llama_server_path") or llama_installer.resolve_server_path() or DEFAULT_SERVER_PATH
+        server_path = settings.get("llama_server_path") or llama_installer.resolve_server_path()
+        if not server_path:
+            raise RuntimeError(
+                "llama-server がインストールされていません。設定の「推論エンジン(llama.cpp)」からインストールするか、"
+                "llama-server.exe のパスを指定してください。"
+            )
         model_path = resolve_model_path(settings)
         base_url = llm.resolve_base_url(settings)
         try:

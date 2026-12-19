@@ -158,10 +158,6 @@ async def fetch_releases(limit: int = 8) -> list[dict[str, Any]]:
 
 # ---- インストール済みサーバの検出 -----------------------------------
 
-# 優先ビルド(lm-graph 由来の既定)。あれば最優先で採用する
-PREFERRED_DIR_NAME = "b9496-win-cuda13-x64"
-
-
 def _extract_build(dir_name: str) -> str | None:
     m = BUILD_RE.search(dir_name)
     return m.group(1) if m else None
@@ -250,15 +246,13 @@ def find_server_installs() -> list[dict[str, Any]]:
                 candidates.append({"build": _extract_build(sub.name), "dir": str(sub), "path": str(exe)})
 
     def score(c: dict[str, Any]) -> tuple:
-        dir_name = Path(c["dir"]).name
-        preferred = dir_name == PREFERRED_DIR_NAME
         build_num = int(c["build"][1:]) if c["build"] else 0
         try:
             mtime = Path(c["path"]).stat().st_mtime
         except OSError:
             mtime = 0.0
-        # 優先ビルド → build 番号(新しいほど上) → mtime の順で降順
-        return (preferred, build_num, mtime)
+        # build 番号(新しいほど上) → mtime の順で降順
+        return (build_num, mtime)
 
     candidates.sort(key=score, reverse=True)
     # 同一 path の重複を除去

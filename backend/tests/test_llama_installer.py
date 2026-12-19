@@ -226,3 +226,23 @@ def test_check_download_url_allows_only_github_release_hosts():
     for bad in ("https://evil.example/x.zip", "http://github.com/x.zip", "file:///C:/x.zip", ""):
         with pytest.raises(ValueError):
             inst.check_download_url(bad)
+
+
+def test_start_without_any_install_tells_how_to_install(monkeypatch):
+    """何も入っていないときは、よそのリポジトリのバイナリを探しに行かず、入れ方を伝えて止まる。"""
+    import asyncio
+
+    import llama_manager
+
+    monkeypatch.setattr(inst, "resolve_server_path", lambda: None)
+    with pytest.raises(RuntimeError, match="インストールされていません"):
+        asyncio.run(llama_manager.LlamaManager().start({}))
+
+
+def test_newest_build_wins_regardless_of_dir_name(tmp_path, monkeypatch):
+    runtime = tmp_path / "runtime"
+    _make_install(runtime, "b9496-win-cuda13-x64")
+    newest = _make_install(runtime, "llama-b13494-bin-win-cuda-13.5-x64")
+    monkeypatch.setattr(inst, "RUNTIME_DIR", runtime)
+    monkeypatch.setattr(inst, "LEGACY_BIN_DIR", tmp_path / "nonexistent")
+    assert inst.resolve_server_path() == str(newest / "llama-server.exe")

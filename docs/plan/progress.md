@@ -1,7 +1,7 @@
 # progress — 進捗と注意点
 
 作成日時: 2026-07-24 22:38
-更新日時: 2026-12-20 06:42
+更新日時: 2026-12-20 08:12
 
 このファイルは **いまの状態・未完了の作業・注意点** だけを持つ(作業前に毎回読むので、短く保つ)。
 2026-11-16 に、それまでここに積んでいた作業の記録を分けた。
@@ -33,7 +33,7 @@
 - **ライブラリ方式を導入**(lm-graph 踏襲): ストーリーごとのフォルダに `story-graph.db` を置く。現在のライブラリと最近使ったライブラリは `%APPDATA%/story-graph/app.json`(Electron userData)に保存。ヘッダー右のドロップダウンで切替(切替時はレンダラをリロード)。デフォルトはリポジトリ内 `data/`。
 - `npm run dev` で Electron が起動し、FastAPI sidecar(ポート 8765〜自動探索)が自動 spawn される。
 - バックエンドは単体でも起動可能: `cd backend && ../.venv/Scripts/python.exe -m uvicorn app:app --port 8765`
-- テスト: `cd backend && ../.venv/Scripts/python.exe -m pytest tests/ -q`(2026-12-19 時点で 828 件、全て成功)
+- テスト: `cd backend && ../.venv/Scripts/python.exe -m pytest tests/ -q`(2026-12-20 時点で 837 件、全て成功)
 - モデルは **31B を主に使用**(12B は検証用。2026-08-11 ユーザー談)
 
 ## 未完了
@@ -382,7 +382,7 @@
 - **Python は必ず `.venv` を使う**(ユーザー指示)。
 - spec §12 の「Electron + FastAPI 起動骨格 ← lm-graph」は実態と異なる: lm-graph に Python バックエンドはない。FastAPI 構成の実例は news-picker / lm-chat 側。lm-graph からは spawn+ヘルスチェックのロジックだけ借りた。
 - 検索層の移植(Phase 2)は lm-chat 直接ではなく news-picker 版を雛形にする(lm-chat には Ruri v3 の非対称プレフィックス欠落バグがあり、news-picker で修正済み)。
-- llama-server バイナリはまだ本リポジトリに置いていない。lm-graph の `bin/llama-server/b9496-win-cuda13-x64` を流用予定。パスは settings で上書き可能にする。
+- llama-server は設定 →「推論エンジン(llama.cpp)」から `runtime/` へインストールしたものを使う(設定の `llama_server_path` で上書き可能)。lm-graph のバイナリへのフォールバックは 2026-12-20 に消した。
 - モデルは spec 目安(Q5)より上の Q6_K。VRAM が厳しければ 12B に切替。
 - Windows の `python` コマンドは Store スタブなので venv 作成は `py -3.13` を使う。
 - electron-vite dev では `app.getAppPath()` が `out/main` を返す。リポジトリルート解決は `.venv` の存在チェックで行っている(`src/main/index.ts` の `repoRoot`)。

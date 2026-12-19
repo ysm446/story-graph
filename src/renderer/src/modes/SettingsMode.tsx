@@ -50,7 +50,7 @@ const TEXT_FIELDS: Array<{ key: string; label: string; placeholder: string }> = 
   {
     key: 'llama_server_path',
     label: 'llama-server.exe のパス',
-    placeholder: 'D:\\GitHub\\lm-graph\\bin\\llama-server\\b9496-win-cuda13-x64\\llama-server.exe'
+    placeholder: 'C:\\path\\to\\llama-server.exe'
   }
 ]
 
