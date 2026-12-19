@@ -39,7 +39,10 @@ def resolve_ctx_size(settings: dict[str, str]) -> int:
 # 思考モード(reasoning)は常に無効化する。処理時間を抑えるため全呼び出しに付与。
 # enable_thinking は Qwen3 等の chat template が参照するキー。参照しない
 # テンプレートでは単に無視されるだけなので付けても害はない。
-NO_THINK_TEMPLATE_KWARGS = {"enable_thinking": False}
+# reasoning_effort は、思考を切れず強さだけ選べるテンプレート向け(Muse Glimmer 1.5 は
+# 既定が xhigh で、短い依頼でも思考だけで max_tokens を使い切る)。値は "low" にする
+# (同テンプレートは low / medium / high / xhigh 以外を 500 で断るので "minimal" は使えない)。
+NO_THINK_TEMPLATE_KWARGS = {"enable_thinking": False, "reasoning_effort": "low"}
 
 # プロンプトデバッグログ(直近 N 件。docs/design/system-prompts.md)
 PROMPT_LOG: deque[dict[str, Any]] = deque(maxlen=30)
