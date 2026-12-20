@@ -809,17 +809,69 @@ def scene_length_hint(store):
             "作者が長さや文体を指定したときはそれに従います。")
 
 
+# 読み取りではない結果(変更の結果・エラー・操作の組の追加など)を出すツール。直近の取得結果では読み取りと別の枠で数える
+NON_READ_TOOLS = WRITE_TOOLS | {"use_tools", "update_work_memory", "generate_images"}
+
+
 def recent_reads(results):
-    """次の判断に渡す取得結果。直近3件に加えて、最後に読んだ章の構成を残す。
+    """次の判断に渡す取得結果。読み取りは直近3件、それ以外(変更の結果・エラーなど)は直近2件。最後に読んだ章の構成は別に残す。
 
     章の本文を数回に分けて読むと、最初に読んだ章の構成(読む順)が3件の枠から落ち、
     本文だけを頼りに順番を推測することになる。構成は小さいので枠の外に保持する。
-    編集が確定すると呼び出し側が全部捨てるので、古い構成が残ることはない。
+    編集が確定すると呼び出し側が取り直すので、古い構成が残ることはない。
+
+    読み取りとそれ以外で枠を分けるのは、変更の結果や use_tools の返事が読んだ本文を枠から押し出し、
+    LLM が同じ本文を読み直していたため(2026-12-20)。同じ引数の読み取りは新しい方だけを数える。
     """
     chapters = next((item for item in reversed(results)
                      if item.get("tool") == "read_chapters" and "error" not in (item.get("result") or {})), None)
-    kept = [item for item in results if item is not chapters][-3:]
+    reads, others, seen = [], [], set()
+    for item in reversed(results):
+        if item is chapters:
+            continue
+        if item.get("tool") in NON_READ_TOOLS:
+            if len(others) < 2:
+                others.append(item)
+            continue
+        key = json.dumps([item.get("tool"), item["args"]], ensure_ascii=False, sort_keys=True) if "args" in item else id(item)
+        if key not in seen and len(reads) < 3:
+            seen.add(key)
+            reads.append(item)
+    kept = reads + others
     return [item for item in results if item is chapters or any(item is k for k in kept)]
+
+
+# 変更が確定した後に、ハーネスが取り直して次の判断へ渡す読み取り。どれも保存済みの内容を読むだけで、
+# 同じ引数で呼べば変更後の内容が返る
+REFRESHABLE_READS = ("get_beats", "read_chapters", "read_library")
+REFRESHED_STATE = "直前の変更を反映した最新の内容です(読み直しは不要)"
+
+
+def run_read(store, name, args):
+    return (production_library.read(store, args) if name == "read_library"
+            else production_chapters.read(store) if name == "read_chapters"
+            else chat_agent.dispatch_tool(store, name, args, store.canon_path(), "all"))
+
+
+def refresh_reads(store, results):
+    """変更が確定した後の、直近の取得結果。読んであった本文・章の構成・資料を、変更後の内容で取り直す。
+
+    以前は変更のたびに全部捨てていた(変更前の本文が次の判断を引き戻さないため)。捨てると、続きを書く前に
+    LLM が同じ本文を読み直し、変更 1 件ごとに 1 ステップ余計に使う(2026-12-20 ユーザー報告。Muse Glimmer で
+    読み直しが目立ち、Gemma 31B でも出ていた)。取り直せば古い本文は残らず、読み直しも要らない。
+    取り直せないもの(消えたシーンを指す読み取り、検索など)は今までどおり捨てる。
+    """
+    fresh = []
+    for item in recent_reads(results):
+        if item.get("tool") not in REFRESHABLE_READS or "args" not in item:
+            continue
+        try:
+            payload = run_read(store, item["tool"], item["args"])
+        except (ValueError, KeyError, RuntimeError, TypeError):
+            continue
+        if isinstance(payload, dict) and not payload.get("error"):
+            fresh.append({"tool": item["tool"], "args": item["args"], "result": payload, "state": REFRESHED_STATE})
+    return fresh
 
 
 # 過去の発言 1 件あたりに載せる文字数と、直近の取得結果の合計の上限。
@@ -839,7 +891,7 @@ def fit_recent_results(results):
     for item in reversed(results):
         text = json.dumps(item.get("result"), ensure_ascii=False)
         if kept and used + len(text) > RECENT_RESULTS_CHAR_BUDGET:
-            item = {"tool": item.get("tool"), "result": json.loads(chat_agent.summarize_tool_result(item.get("tool") or "", text))}
+            item = {**item, "result": json.loads(chat_agent.summarize_tool_result(item.get("tool") or "", text))}
         else:
             used += len(text)
         kept.append(item)
@@ -888,7 +940,9 @@ def build_messages(store, history, message, execute, policy, previous_checkpoint
                                    if m.get("instruction") and m["instruction"].get("run_id") == run_id
                                    and m["instruction"]["status"] == "reflected"], ensure_ascii=False)
                      + "\n直近の取得結果: "
-                     + json.dumps(fit_recent_results(recent_reads(recent_results)), ensure_ascii=False)})
+                     # args は取り直し用の控え。LLM には渡さない
+                     + json.dumps([{k: v for k, v in item.items() if k != "args"}
+                                   for item in fit_recent_results(recent_reads(recent_results))], ensure_ascii=False)})
     if execute:
         messages[-1]["content"] += (
             "\n次の判断: 最新の本文・実行記録(保存済み)・途中指示を照合し、依頼された変更がすでに反映されていればツールを呼ばず完了を報告してください。"
@@ -1271,8 +1325,8 @@ async def stream(store: Store, base_url: str, chat_id: str | None, message: str,
                             monitor.note_applied(name, args, operation)
                             change = {k: v for k, v in operation.items() if k != "scene"}
                             changes.append(change)
-                            # 変更前の本文が次の判断を引き戻さないよう、古い取得結果を捨てる。
-                            recent_results.clear()
+                            # 変更前の本文が次の判断を引き戻さないよう、取得結果を変更後の内容に取り直す。
+                            recent_results[:] = refresh_reads(store, recent_results)
                             history.append({"role": "assistant", "content": args["reason"], "operation": operation})
                             store.save_chat_messages(chat_id, history)
                             if name == "delete_scene" or name in production_library.WRITE_TOOLS:
@@ -1292,9 +1346,7 @@ async def stream(store: Store, base_url: str, chat_id: str | None, message: str,
                         payload = monitor.repeated_read(name, args)
                         repeated_read = payload is not None
                         if payload is None:
-                            payload = (production_library.read(store, args) if name == "read_library"
-                                       else production_chapters.read(store) if name == "read_chapters"
-                                       else chat_agent.dispatch_tool(store, name, args, store.canon_path(), "all"))
+                            payload = run_read(store, name, args)
                             monitor.note_read(name, args, payload)
                         read_error = payload.get("error") if isinstance(payload, dict) else None
                         # 何を読んだかを時系列に残す(作者が LLM の動きを追えるように)。本文は残さない。
@@ -1324,7 +1376,7 @@ async def stream(store: Store, base_url: str, chat_id: str | None, message: str,
                     text, stalled = tally_error(name, str(e))
                     payload = {"error": text}
                     yield _sse({"tool_error": stalled or text})
-                recent_results.append({"tool": name, "result": payload})
+                recent_results.append({"tool": name, "args": args, "result": payload})
                 recent_results = recent_reads(recent_results)
                 yield _sse({"active_node": None})
                 if stalled:

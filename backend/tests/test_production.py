@@ -1992,3 +1992,42 @@ def test_reextract_api_only_stale(store, monkeypatch):
     events = run(check())
     assert [e["node_id"] for e in events if e.get("stage") == "node"] == ["first"]
     assert store.get_node("last")["events"] == []
+
+
+def test_reads_are_refreshed_after_a_write_instead_of_dropped(store, monkeypatch):
+    """変更が確定しても、読んであった本文は変更後の内容で次の判断に渡る(読み直しに 1 ステップ使わせない)。"""
+    fake_extraction(monkeypatch)
+    prompts = []
+    async def model(messages, **kwargs):
+        prompts.append(messages[-1]["content"])
+        if len(prompts) == 1:
+            yield "done", call("get_beats", {"node_ids": ["first", "last"]})
+        elif len(prompts) == 2:
+            yield "done", call("update_scene", {"node_id": "first", "beat": "夜明け前に村を出る", "reason": "時刻を足す"})
+        else:
+            yield "done", {"content": "直しました"}
+    monkeypatch.setattr(llm, "chat_stream_tools", model)
+    run(collect(store, True))
+    recent = json.loads(prompts[2].split("直近の取得結果: ", 1)[1].split("\n次の判断: ", 1)[0])
+    read = next(item for item in recent if item["tool"] == "get_beats")
+    assert read["state"] == production.REFRESHED_STATE and "args" not in read
+    beats = {b["node_id"]: b["beat"] for b in read["result"]["beats"]}
+    # 直したシーンは変更後、触っていないシーンはそのまま。変更前の本文は残らない
+    assert beats == {"first": "夜明け前に村を出る", "last": "村に戻る"}
+
+
+def test_refresh_drops_reads_that_no_longer_resolve(store):
+    results = [{"tool": "get_beats", "args": {"node_ids": ["gone"]}, "result": {"beats": []}},
+               {"tool": "search_memories", "args": {"query": "村"}, "result": {"memories": []}},
+               {"tool": "get_beats", "result": {"beats": []}}]
+    assert production.refresh_reads(store, results) == []
+
+
+def test_write_results_do_not_push_reads_out_of_the_recent_window():
+    read = {"tool": "get_beats", "args": {}, "result": {"beats": []}}
+    reread = {"tool": "get_beats", "args": {}, "result": {"beats": []}}
+    library = {"tool": "read_library", "args": {"kind": "place"}, "result": {"items": []}}
+    others = [{"tool": name, "args": {}, "result": {}} for name in ("create_chapter", "use_tools", "create_place", "insert_scene")]
+    kept = production.recent_reads([read, library, *others, reread])
+    # 読み取りは変更の結果に押し出されず、同じ読み取りは新しい方だけ。変更の結果などは直近 2 件
+    assert kept == [library, *others[-2:], reread]
