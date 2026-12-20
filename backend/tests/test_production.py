@@ -2031,3 +2031,35 @@ def test_write_results_do_not_push_reads_out_of_the_recent_window():
     kept = production.recent_reads([read, library, *others, reread])
     # 読み取りは変更の結果に押し出されず、同じ読み取りは新しい方だけ。変更の結果などは直近 2 件
     assert kept == [library, *others[-2:], reread]
+
+
+def test_recent_results_budget_grows_with_the_server_ctx():
+    """ctx が大きいサーバーでは、章 1 つぶんの本文を前半・後半とも全文で次の判断に渡す。"""
+    chunk = lambda start: {"tool": "get_beats", "args": {"from_index": start},
+                           "result": {"beats": [{"node_id": f"s{start}", "title": "場面", "beat": "本文" * 3500}]}}
+    reads = [chunk(1), chunk(10), chunk(19), chunk(28)]
+    # 既定(ctx 不明・小さい ctx): 今までどおり直近 3 件で、全文は新しい 1 件だけ
+    small = production.fit_recent_results(production.recent_reads(reads, 16384), 16384)
+    assert len(small) == 3 and ["omitted" in item["result"] for item in small] == [True, True, False]
+    # ctx 65536: 4 件とも残り、全文のまま
+    large = production.fit_recent_results(production.recent_reads(reads, 65536), 65536)
+    assert large == reads
+    assert production.recent_budget(None) == production.RECENT_RESULTS_CHAR_BUDGET
+
+
+def test_repeated_chapter_structure_is_kept_once():
+    chapters = lambda: {"tool": "read_chapters", "args": {}, "result": {"chapters": []}}
+    first, again = chapters(), chapters()
+    beats = {"tool": "get_beats", "args": {"from_index": 1}, "result": {"beats": []}}
+    assert production.recent_reads([first, beats, again]) == [beats, again]
+
+
+def test_get_beats_returns_more_per_read_on_a_large_ctx(store):
+    """ctx が大きいサーバーでは、長い章の本文を 1 回の読み取りで返す(分けて読ませない)。"""
+    for i in range(14):
+        store.append_node({"id": f"long{i}", "title": f"場面{i}", "beat": "本文" * 400, "cast": ["aya"]})
+    small = production.run_read(store, "get_beats", {}, 16384)
+    large = production.run_read(store, "get_beats", {}, 65536)
+    assert small["truncated"]["remaining"] > 0 and len(small["beats"]) < small["total"]
+    assert "truncated" not in large and len(large["beats"]) == large["total"] == 16
+    assert production.beats_read_budget(None) == production.chat_agent.GET_BEATS_CHAR_BUDGET

@@ -240,7 +240,10 @@ def _scene_flow(store: Store) -> tuple[list[str], dict[str, dict[str, Any]]]:
 MARKER_LABELS = {"start": "はじまり", "ending": "結末", "chapter_in": "章の入口", "chapter_out": "章の出口"}
 
 
-def _tool_get_beats(store: Store, path: list[str], args: dict[str, Any], scope: str = "upto") -> dict[str, Any]:
+def _tool_get_beats(store: Store, path: list[str], args: dict[str, Any], scope: str = "upto",
+                    budget: int | None = None) -> dict[str, Any]:
+    # budget: 1 回で返す本文の合計の上限(字)。制作はサーバーのコンテキスト長に合わせて広げる
+    budget = budget or GET_BEATS_CHAR_BUDGET
     links: dict[str, dict[str, Any]] = {}
     if scope == "all":
         path, links = _scene_flow(store)
@@ -273,7 +276,7 @@ def _tool_get_beats(store: Store, path: list[str], args: dict[str, Any], scope: 
     for i in range(from_i - 1, to_i):
         if requested is not None and path[i] not in requested:
             continue
-        if beats and chars >= GET_BEATS_CHAR_BUDGET:
+        if beats and chars >= budget:
             remaining = sum(1 for nid in path[i:to_i] if requested is None or nid in requested)
             truncated = {"next_from_index": i + 1, "remaining": remaining,
                          "note": f"本文の量の上限で打ち切りました。続きは from_index={i + 1} で取得してください"
@@ -470,8 +473,12 @@ def parse_tool_args(tool_call: dict[str, Any], truncated: bool) -> tuple[dict[st
     return args, None
 
 
-def summarize_tool_result(name: str, content: str) -> str:
-    """以前のツール結果を 1 行に畳む。何を読んだかだけ残し、本文は呼び直させる(制作の直近の取得結果でも使う)"""
+OMITTED_HINT = "本文は省いたので、要るなら同じツールで読み直す"
+
+
+def summarize_tool_result(name: str, content: str, hint: str = OMITTED_HINT) -> str:
+    """以前のツール結果を 1 行に畳む。何を読んだかだけ残し、本文は呼び直させる(制作の直近の取得結果でも使う。
+    制作は hint を差し替える)"""
     try:
         payload = json.loads(content)
     except json.JSONDecodeError:
@@ -484,7 +491,7 @@ def summarize_tool_result(name: str, content: str) -> str:
         what = "、".join(counts) or f"{len(content)} 文字"
     else:
         what = f"{len(content)} 文字"
-    return json.dumps({"omitted": f"以前の {name or 'ツール'} の結果({what})。本文は省いたので、要るなら同じツールで読み直す"},
+    return json.dumps({"omitted": f"以前の {name or 'ツール'} の結果({what})。{hint}"},
                       ensure_ascii=False)
 
 
@@ -522,12 +529,13 @@ def _current_turn_start(history: list[dict[str, Any]]) -> int:
     return next((i for i in range(len(history) - 1, -1, -1) if _is_turn_start(history[i])), 0)
 
 
-def dispatch_tool(store: Store, name: str, args: dict[str, Any], path: list[str], scope: str) -> dict[str, Any]:
+def dispatch_tool(store: Store, name: str, args: dict[str, Any], path: list[str], scope: str,
+                  beats_budget: int | None = None) -> dict[str, Any]:
     try:
         if name in {"search_setting_documents", "read_setting_document"}:
             return setting_documents.dispatch(store.conn, name, args)
         if name == "get_beats":
-            return _tool_get_beats(store, path, args, scope)
+            return _tool_get_beats(store, path, args, scope, beats_budget)
         if name == "get_state":
             return _tool_get_state(store, path, args, scope)
         if name == "search_memories":

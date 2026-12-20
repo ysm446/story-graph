@@ -813,8 +813,34 @@ def scene_length_hint(store):
 NON_READ_TOOLS = WRITE_TOOLS | {"use_tools", "update_work_memory", "generate_images"}
 
 
-def recent_reads(results):
-    """次の判断に渡す取得結果。読み取りは直近3件、それ以外(変更の結果・エラーなど)は直近2件。最後に読んだ章の構成は別に残す。
+def recent_budget(ctx=None):
+    """直近の取得結果に使う文字数の上限。サーバーのコンテキスト長が大きければ広げる。
+
+    固定の 9000 字だと、本文の合計がそれを超える章(650 字 × 15 シーンほど)は、後半を読むと前半が
+    「何を読んだか」だけに置き換わり、章全体を一度に見られない。LLM は前半を読み直し、今度は後半が落ちる
+    (2026-12-20 ユーザー報告: Muse Glimmer の章レビューが 16 回を使い切る)。取得結果 1 字は 0.6〜0.75 トークンほど
+    (Muse Glimmer・Gemma 31B の実測)なので、ctx の 2/3 の字数で ctx の 4〜5 割を使う。ctx が 13500 以下なら今までと同じ 9000 字。
+    それでも溢れるときは、呼び出し側が古い取得結果を捨てる(overflows)。
+    """
+    return max(RECENT_RESULTS_CHAR_BUDGET, (ctx or 0) * 2 // 3)
+
+
+def beats_read_budget(ctx=None):
+    """get_beats が 1 回で返す本文の上限(字)。直近の取得結果の上限の 2/3(残りは JSON の付帯情報と、ほかの取得結果のぶん)。
+
+    固定の 6000 字だと、15 シーンを超える章は 2 回以上に分けて読むことになる。Gemma 31B は続きを読まずに
+    前半だけでレビューを書き、Muse Glimmer は全部読もうとして手順を使う(2026-12-20)。ctx が 13500 以下なら今までと同じ。
+    """
+    return max(chat_agent.GET_BEATS_CHAR_BUDGET, recent_budget(ctx) * 2 // 3)
+
+
+def recent_read_slots(ctx=None):
+    """読み取りを何件まで残すか。get_beats は 1 回で GET_BEATS_CHAR_BUDGET 字ほど返すので、上限に入るぶんだけ残す(最低 3 件)"""
+    return max(3, recent_budget(ctx) // chat_agent.GET_BEATS_CHAR_BUDGET + 1)
+
+
+def recent_reads(results, ctx=None):
+    """次の判断に渡す取得結果。読み取りは直近3件(ctx が大きければ増やす)、それ以外(変更の結果・エラーなど)は直近2件。最後に読んだ章の構成は別に残す。
 
     章の本文を数回に分けて読むと、最初に読んだ章の構成(読む順)が3件の枠から落ち、
     本文だけを頼りに順番を推測することになる。構成は小さいので枠の外に保持する。
@@ -825,7 +851,11 @@ def recent_reads(results):
     """
     chapters = next((item for item in reversed(results)
                      if item.get("tool") == "read_chapters" and "error" not in (item.get("result") or {})), None)
+    slots = recent_read_slots(ctx)
     reads, others, seen = [], [], set()
+    if chapters is not None and "args" in chapters:
+        # 枠の外に残す章の構成と同じ読み取り(2 回目以降の同じ結果)を、枠の中に重ねて残さない
+        seen.add(json.dumps(["read_chapters", chapters["args"]], ensure_ascii=False, sort_keys=True))
     for item in reversed(results):
         if item is chapters:
             continue
@@ -834,7 +864,7 @@ def recent_reads(results):
                 others.append(item)
             continue
         key = json.dumps([item.get("tool"), item["args"]], ensure_ascii=False, sort_keys=True) if "args" in item else id(item)
-        if key not in seen and len(reads) < 3:
+        if key not in seen and len(reads) < slots:
             seen.add(key)
             reads.append(item)
     kept = reads + others
@@ -847,13 +877,13 @@ REFRESHABLE_READS = ("get_beats", "read_chapters", "read_library")
 REFRESHED_STATE = "直前の変更を反映した最新の内容です(読み直しは不要)"
 
 
-def run_read(store, name, args):
+def run_read(store, name, args, ctx=None):
     return (production_library.read(store, args) if name == "read_library"
             else production_chapters.read(store) if name == "read_chapters"
-            else chat_agent.dispatch_tool(store, name, args, store.canon_path(), "all"))
+            else chat_agent.dispatch_tool(store, name, args, store.canon_path(), "all", beats_budget=beats_read_budget(ctx)))
 
 
-def refresh_reads(store, results):
+def refresh_reads(store, results, ctx=None):
     """変更が確定した後の、直近の取得結果。読んであった本文・章の構成・資料を、変更後の内容で取り直す。
 
     以前は変更のたびに全部捨てていた(変更前の本文が次の判断を引き戻さないため)。捨てると、続きを書く前に
@@ -862,11 +892,11 @@ def refresh_reads(store, results):
     取り直せないもの(消えたシーンを指す読み取り、検索など)は今までどおり捨てる。
     """
     fresh = []
-    for item in recent_reads(results):
+    for item in recent_reads(results, ctx):
         if item.get("tool") not in REFRESHABLE_READS or "args" not in item:
             continue
         try:
-            payload = run_read(store, item["tool"], item["args"])
+            payload = run_read(store, item["tool"], item["args"], ctx)
         except (ValueError, KeyError, RuntimeError, TypeError):
             continue
         if isinstance(payload, dict) and not payload.get("error"):
@@ -874,7 +904,7 @@ def refresh_reads(store, results):
     return fresh
 
 
-# 過去の発言 1 件あたりに載せる文字数と、直近の取得結果の合計の上限。
+# 過去の発言 1 件あたりに載せる文字数と、直近の取得結果の合計の上限(下限。ctx が大きければ recent_budget が広げる)。
 # どちらも上限なしで載せていて、長い報告や数章分の本文で ctx を使い切った(2026-10-30 レビュー)
 PAST_MESSAGE_LIMIT = 1500
 RECENT_RESULTS_CHAR_BUDGET = 9000
@@ -884,14 +914,25 @@ def _clip(text, limit):
     return text if len(text) <= limit else text[:limit] + "…(以下省略)"
 
 
-def fit_recent_results(results):
-    """直近の取得結果を合計の上限に収める。新しいものから全文で残し、収まらない古いものは何を読んだかだけにする"""
+# 上限に収まらず本文を省いた取得結果に添える案内。相談チャットの「要るなら読み直す」をそのまま使うと、
+# 読み直した分だけ別の本文が外れ、前半と後半を交互に読み直し続ける(2026-12-20)
+PRODUCTION_OMITTED_HINT = ("一度に載せられる量を超えたので、本文は外しました。読み直すと、いま載っている別の本文が代わりに外れます。"
+                           "同じ範囲を読み直さず、いま載っている本文と、ここまでに自分が書いた所見で判断してください")
+
+
+def fit_recent_results(results, ctx=None):
+    """直近の取得結果を合計の上限に収める。新しいものから全文で残し、収まらない古いものは何を読んだかだけにする。
+
+    章の構成(read_chapters)は小さく、読む順の拠り所なので、上限に数えず全文で残す。省くと LLM が構成を読み直し、
+    その結果が「新しい 1 件」になって、今度は本文が押し出される。"""
     kept = []
     used = 0
     for item in reversed(results):
         text = json.dumps(item.get("result"), ensure_ascii=False)
-        if kept and used + len(text) > RECENT_RESULTS_CHAR_BUDGET:
-            item = {**item, "result": json.loads(chat_agent.summarize_tool_result(item.get("tool") or "", text))}
+        if item.get("tool") == "read_chapters":
+            pass
+        elif kept and used + len(text) > recent_budget(ctx):
+            item = {**item, "result": json.loads(chat_agent.summarize_tool_result(item.get("tool") or "", text, PRODUCTION_OMITTED_HINT))}
         else:
             used += len(text)
         kept.append(item)
@@ -909,7 +950,7 @@ SELECTION_RULES = (
 
 
 def build_messages(store, history, message, execute, policy, previous_checkpoint, changes, recent_results, run_id=None, selection=None,
-                   cancelled_text="", notes=(), plan=None, view=None, groups=None):
+                   cancelled_text="", notes=(), plan=None, view=None, groups=None, ctx=None):
     # 並びは「作業中に変わらないもの → 変わりうるもの」。llama-server は前回と同じ先頭部分を読み直さないので、
     # 変わるものを前に置くと、そこから後ろ(規則・ツール定義)が毎ステップ読み直しになる。
     # 接続図と長さの目安はシーンを足すたびに変わるので、システムには入れず最新の依頼文に付ける。
@@ -942,7 +983,7 @@ def build_messages(store, history, message, execute, policy, previous_checkpoint
                      + "\n直近の取得結果: "
                      # args は取り直し用の控え。LLM には渡さない
                      + json.dumps([{k: v for k, v in item.items() if k != "args"}
-                                   for item in fit_recent_results(recent_reads(recent_results))], ensure_ascii=False)})
+                                   for item in fit_recent_results(recent_reads(recent_results, ctx), ctx)], ensure_ascii=False)})
     if execute:
         messages[-1]["content"] += (
             "\n次の判断: 最新の本文・実行記録(保存済み)・途中指示を照合し、依頼された変更がすでに反映されていればツールを呼ばず完了を報告してください。"
@@ -1090,7 +1131,7 @@ async def stream(store: Store, base_url: str, chat_id: str | None, message: str,
             def compose():
                 return build_messages(store, history, message, execute, policy, previous_checkpoint,
                                       changes, recent_results, run.id, selection=selection, view=view,
-                                      cancelled_text=monitor.cancelled_prompt(), notes=notes, plan=plan, groups=groups)
+                                      cancelled_text=monitor.cancelled_prompt(), notes=notes, plan=plan, groups=groups, ctx=ctx_size)
             messages = compose()
             steps_used = step + 1
             usage = await context_usage(store, base_url, messages, execute, groups, ctx_size)
@@ -1326,7 +1367,7 @@ async def stream(store: Store, base_url: str, chat_id: str | None, message: str,
                             change = {k: v for k, v in operation.items() if k != "scene"}
                             changes.append(change)
                             # 変更前の本文が次の判断を引き戻さないよう、取得結果を変更後の内容に取り直す。
-                            recent_results[:] = refresh_reads(store, recent_results)
+                            recent_results[:] = refresh_reads(store, recent_results, ctx_size)
                             history.append({"role": "assistant", "content": args["reason"], "operation": operation})
                             store.save_chat_messages(chat_id, history)
                             if name == "delete_scene" or name in production_library.WRITE_TOOLS:
@@ -1346,7 +1387,7 @@ async def stream(store: Store, base_url: str, chat_id: str | None, message: str,
                         payload = monitor.repeated_read(name, args)
                         repeated_read = payload is not None
                         if payload is None:
-                            payload = run_read(store, name, args)
+                            payload = run_read(store, name, args, ctx_size)
                             monitor.note_read(name, args, payload)
                         read_error = payload.get("error") if isinstance(payload, dict) else None
                         # 何を読んだかを時系列に残す(作者が LLM の動きを追えるように)。本文は残さない。
@@ -1377,7 +1418,7 @@ async def stream(store: Store, base_url: str, chat_id: str | None, message: str,
                     payload = {"error": text}
                     yield _sse({"tool_error": stalled or text})
                 recent_results.append({"tool": name, "args": args, "result": payload})
-                recent_results = recent_reads(recent_results)
+                recent_results = recent_reads(recent_results, ctx_size)
                 yield _sse({"active_node": None})
                 if stalled:
                     break
@@ -1399,7 +1440,7 @@ async def stream(store: Store, base_url: str, chat_id: str | None, message: str,
             try:
                 closing_messages = build_messages(store, history, message, execute, policy, previous_checkpoint,
                                                   changes, recent_results, run.id, selection=selection, view=view,
-                                                  cancelled_text=monitor.cancelled_prompt(), notes=[closing_note], plan=plan, groups=groups)
+                                                  cancelled_text=monitor.cancelled_prompt(), notes=[closing_note], plan=plan, groups=groups, ctx=ctx_size)
                 closing_text = ""
                 # ツール呼び出しを文字列で書いてしまう応答を画面に流さないよう、まとめは溜めてから出す。
                 async for kind, value in llm.chat_stream_tools(
