@@ -1123,3 +1123,9 @@ def test_branch_recent_memories_keep_fold_order_after_reextract_and_insert(store
     ]
     assert "書き直した枝1の記憶" not in recent_section
     assert "割り込んだ枝1.5の記憶" not in recent_section
+
+
+def test_beats_budget_for_follows_the_server_ctx():
+    assert chat_agent.beats_budget_for(None) == chat_agent.GET_BEATS_CHAR_BUDGET
+    assert chat_agent.beats_budget_for(16384) == chat_agent.GET_BEATS_CHAR_BUDGET
+    assert chat_agent.beats_budget_for(65536) == 16384

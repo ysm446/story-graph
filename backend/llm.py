@@ -44,6 +44,28 @@ def resolve_ctx_size(settings: dict[str, str]) -> int:
 # (同テンプレートは low / medium / high / xhigh 以外を 500 で断るので "minimal" は使えない)。
 NO_THINK_TEMPLATE_KWARGS = {"enable_thinking": False, "reasoning_effort": "low"}
 
+# 思考を切れないモデル(Muse Glimmer 1.5 など)は、reasoning_effort が low でも答えの前に数百トークンの思考を出し、
+# それも max_tokens に数えられる。上限の短い呼び出し(経過・場所の推測 256、提案 512 など)は思考だけで上限に達し、
+# 答えが空のまま失敗していた(2026-12-20。制作ベンチで Muse の推測が 43 回中 31 回上限到達、Gemma は 0 回)。
+# 思考が返ってきたサーバーを覚え、以後そのサーバーへの呼び出しは上限に思考のぶんを足す。思考しないモデルの上限は変えない
+# (上限を長さの歯止めに使っている呼び出しがあるため)。実測の思考は 1 回 100〜700 トークン。
+REASONING_HEADROOM = 1024
+_reasoning_models: dict[str, str | None] = {}  # base_url → 思考を返したモデル名
+
+
+def effective_max_tokens(base_url: str, max_tokens: int) -> int:
+    return max_tokens + (REASONING_HEADROOM if base_url in _reasoning_models else 0)
+
+
+def _note_reasoning(base_url: str, model: str | None, reasoned: bool) -> None:
+    """応答に思考があったかを覚える。同じモデルの思考なしの応答では消さない(短い依頼では思考が出ないことがある)。
+    モデルが替わって思考が無ければ消す。"""
+    if reasoned:
+        _reasoning_models[base_url] = model
+    elif base_url in _reasoning_models and _reasoning_models[base_url] != model:
+        del _reasoning_models[base_url]
+
+
 # プロンプトデバッグログ(直近 N 件。docs/design/system-prompts.md)
 PROMPT_LOG: deque[dict[str, Any]] = deque(maxlen=30)
 _log_ids = itertools.count(1)
@@ -149,6 +171,7 @@ async def chat(
     response_json_schema: dict[str, Any] | None = None,
     tools: list[dict[str, Any]] | None = None,
     label: str = "chat",
+    _retried: bool = False,
 ) -> dict[str, Any]:
     """非ストリームの chat completion。{"content", "usage"} を返す。
 
@@ -156,9 +179,11 @@ async def chat(
     パースできないと 500 を返すことがある(確率的)。リトライでは
     temperature を 0.2 に倒し、出力上限を広げて引き直す(news-picker の知見)。
     """
+    had_headroom = base_url in _reasoning_models
+    limit = effective_max_tokens(base_url, max_tokens)
     payload: dict[str, Any] = {
         "messages": messages,
-        "max_tokens": max_tokens,
+        "max_tokens": limit,
         "temperature": temperature,
         "chat_template_kwargs": NO_THINK_TEMPLATE_KWARGS,
     }
@@ -170,7 +195,7 @@ async def chat(
     if tools is not None:
         payload["tools"] = tools
 
-    entry = _log_prompt(label, messages, temperature, max_tokens)
+    entry = _log_prompt(label, messages, temperature, limit)
     retries = 2
     try:
         async with managed_process.http_client(timeout=timeout) as client:
@@ -180,7 +205,7 @@ async def chat(
                     attempt_payload = {
                         **payload,
                         "temperature": 0.2,
-                        "max_tokens": max(max_tokens, 4096),
+                        "max_tokens": max(limit, 4096),
                     }
                 res = await client.post(f"{base_url}/v1/chat/completions", json=attempt_payload)
                 if res.status_code == 500 and attempt < retries:
@@ -209,6 +234,11 @@ async def chat(
     )
     entry["finish_reason"] = choice.get("finish_reason")
     entry["usage"] = data.get("usage", {})
+    _note_reasoning(base_url, _model_label(data.get("model")), bool(message.get("reasoning_content")))
+    if choice.get("finish_reason") == "length" and message.get("reasoning_content") and not had_headroom and not _retried:
+        # このサーバーが思考すると初めて分かった呼び出し。思考のぶんを足して 1 回だけ引き直す
+        return await chat(messages, base_url=base_url, max_tokens=max_tokens, temperature=temperature, timeout=timeout,
+                          response_json_schema=response_json_schema, tools=tools, label=label, _retried=True)
     return {
         "content": content,
         "tool_calls": tool_calls,
@@ -267,6 +297,23 @@ def _merge_stream_stats(stats: dict[str, Any], obj: dict[str, Any], choice: dict
             stats["finish_reason"] = finish
 
 
+class _ReasoningSeen:
+    """ストリームの中に思考(delta.reasoning_content)があったかを拾う"""
+
+    def __init__(self) -> None:
+        self.reasoned = False
+        self.model: str | None = None
+
+    def watch(self, obj: dict[str, Any], choice: dict[str, Any] | None) -> None:
+        if obj.get("model"):
+            self.model = _model_label(obj["model"])
+        if ((choice or {}).get("delta") or {}).get("reasoning_content"):
+            self.reasoned = True
+
+    def record(self, base_url: str) -> None:
+        _note_reasoning(base_url, self.model, self.reasoned)
+
+
 async def chat_stream(
     messages: list[dict[str, Any]],
     *,
@@ -281,24 +328,28 @@ async def chat_stream(
 
     stats_out に dict を渡すと、最終チャンクの生成統計(_extract_stats の形)を
     そこへ書き込む(async generator は return で値を返せないため受け口方式)。"""
+    limit = effective_max_tokens(base_url, max_tokens)
     payload: dict[str, Any] = {
         "messages": messages,
-        "max_tokens": max_tokens,
+        "max_tokens": limit,
         "temperature": temperature,
         "stream": True,
         "chat_template_kwargs": NO_THINK_TEMPLATE_KWARGS,
     }
-    entry = _log_prompt(label, messages, temperature, max_tokens)
+    entry = _log_prompt(label, messages, temperature, limit)
     collected: list[str] = []
     stats = stats_out if stats_out is not None else {}
+    seen = _ReasoningSeen()
     try:
         async with contextlib.aclosing(_stream_chunks(base_url, payload, timeout)) as chunks:
             async for obj, choice in chunks:
                 _merge_stream_stats(stats, obj, choice)
+                seen.watch(obj, choice)
                 delta = ((choice or {}).get("delta") or {}).get("content")
                 if delta:
                     collected.append(delta)
                     yield delta
+        seen.record(base_url)
     except Exception as e:
         entry["error"] = str(e)
         raise
@@ -325,9 +376,10 @@ async def chat_stream_tools(
       ("done", dict)   — 最後に1回。chat() と同じ形の集約結果
     tool_calls はデルタを index ごとに組み立てて done に含める。
     """
+    limit = effective_max_tokens(base_url, max_tokens)
     payload: dict[str, Any] = {
         "messages": messages,
-        "max_tokens": max_tokens,
+        "max_tokens": limit,
         "temperature": temperature,
         "stream": True,
         "chat_template_kwargs": NO_THINK_TEMPLATE_KWARGS,
@@ -335,14 +387,16 @@ async def chat_stream_tools(
     if tools is not None:
         payload["tools"] = tools
 
-    entry = _log_prompt(label, messages, temperature, max_tokens)
+    entry = _log_prompt(label, messages, temperature, limit)
     content_parts: list[str] = []
     tool_calls: dict[int, dict[str, Any]] = {}
     stats: dict[str, Any] = {}
+    seen = _ReasoningSeen()
     try:
         async with contextlib.aclosing(_stream_chunks(base_url, payload, timeout)) as chunks:
             async for obj, choice in chunks:
                 _merge_stream_stats(stats, obj, choice)
+                seen.watch(obj, choice)
                 if choice is None:
                     continue
                 delta = choice.get("delta") or {}
@@ -364,6 +418,7 @@ async def chat_stream_tools(
                         slot["function"]["arguments"] += function["arguments"]
                     if emit_tool_progress:
                         yield ("tool_progress", {"index": index, "function": dict(slot["function"])})
+        seen.record(base_url)
     except Exception as e:
         entry["error"] = str(e)
         raise

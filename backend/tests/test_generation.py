@@ -392,3 +392,32 @@ def test_generation_and_extraction_include_relationship_labels(store, monkeypatc
     monkeypatch.setattr(llm_mod, "chat_json", fake_extract)
     asyncio.run(generation.extract_events(store, "http://fake", n2["id"]))
     assert "aya → ken: やや警戒「犯人と疑う」(-0.25)" in sent_prompts[-1]
+
+
+def test_proofread_limit_follows_the_text_and_truncation_is_an_error(store, monkeypatch):
+    """長い文章の校正は出力の上限を文章に合わせ、それでも途切れたら「校正後」として出さない。"""
+    import asyncio
+    import json
+
+    assert generation.proofread_max_tokens("短い文。") == generation.PROOFREAD_MIN_TOKENS
+    assert generation.proofread_max_tokens("あ" * 4000) == 8256
+    assert generation.proofread_max_tokens("あ" * 20000) == generation.PROOFREAD_MAX_TOKENS
+    limits = []
+
+    def fake(finish):
+        async def stream(messages, *, max_tokens, stats_out, **kwargs):
+            limits.append(max_tokens)
+            stats_out["finish_reason"] = finish
+            yield "直した文章"
+        return stream
+
+    async def collect():
+        return [json.loads(s.removeprefix("data: ")) async for s in
+                generation.proofread_stream(store, "http://x", "あ" * 4000, "standard")]
+
+    monkeypatch.setattr(generation.llm, "chat_stream", fake("stop"))
+    assert asyncio.run(collect())[-1] == {"done": True, "value": "直した文章"}
+    monkeypatch.setattr(generation.llm, "chat_stream", fake("length"))
+    last = asyncio.run(collect())[-1]
+    assert "途切れました" in last["error"] and "done" not in last
+    assert limits == [8256, 8256]

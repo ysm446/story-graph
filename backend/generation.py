@@ -831,6 +831,17 @@ def _proofread_messages(
     return messages, label
 
 
+# 校正は元の文章とほぼ同じ長さを書き直す。出力の上限を固定の 2048 にしていたので、2500〜2900 字を超える文章は
+# 結果が途中で切れていた(2026-12-20。日本語 1 字は 0.7〜1.5 トークン)。元の長さに合わせ、清書と同じ上限で頭打ちにする
+PROOFREAD_MIN_TOKENS = 2048
+PROOFREAD_TOKENS_PER_CHAR = 2.0
+PROOFREAD_MAX_TOKENS = 12288
+
+
+def proofread_max_tokens(text: str) -> int:
+    return min(max(PROOFREAD_MIN_TOKENS, int(len(text) * PROOFREAD_TOKENS_PER_CHAR) + 256), PROOFREAD_MAX_TOKENS)
+
+
 async def proofread_stream(
     store: Store,
     base_url: str,
@@ -843,11 +854,16 @@ async def proofread_stream(
     try:
         messages, label = _proofread_messages(store, text, preset_id, context_before, context_after)
         parts: list[str] = []
+        stats: dict[str, Any] = {}
         async for delta in llm.chat_stream(
-            messages, base_url=base_url, temperature=0.3, max_tokens=2048, label=label
+            messages, base_url=base_url, temperature=0.3, max_tokens=proofread_max_tokens(text), label=label, stats_out=stats
         ):
             parts.append(delta)
             yield _sse({"delta": delta})
+        if stats.get("finish_reason") == "length":
+            # 途中で切れた結果を「校正後」として出すと、適用したときに元の文章の末尾が消える
+            yield _sse({"error": "校正結果が出力の上限で途切れました。範囲を選んで、分けて校正してください"})
+            return
         yield _sse({"done": True, "value": "".join(parts).strip()})
     except Exception as e:  # noqa: BLE001
         yield _sse({"error": f"{type(e).__name__}: {e}"})

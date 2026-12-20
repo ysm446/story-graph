@@ -57,20 +57,26 @@ SYSTEM = (
 )
 
 
-def proposal_from(history: list[dict[str, Any]]) -> str:
-    """直前の相談の提案(最後の作者の発言より前の、最後の文章の応答)。無ければ空。"""
+def proposal_item(history: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """直前の相談の提案(最後の作者の発言より前の、最後の文章の応答)の発言。無ければ None。"""
     last_user = next((i for i in range(len(history) - 1, -1, -1)
                       if history[i].get("role") == "user" and not history[i].get("instruction")), None)
     if last_user is None:
-        return ""
+        return None
     for item in reversed(history[:last_user]):
         if item.get("role") == "user":
             break
         if item.get("role") == "assistant" and (item.get("content") or "").strip() and not any(
                 item.get(k) for k in ("operation", "snapshot", "step", "instruction_review", "memory_review",
                                       "undo", "undo_done", "stale_notice", "plan", "closing", "outcome")):
-            return item["content"][-PROPOSAL_CHARS:]
-    return ""
+            return item
+    return None
+
+
+def proposal_from(history: list[dict[str, Any]]) -> str:
+    """計画に渡す直前の提案(末尾 PROPOSAL_CHARS 字)。無ければ空。"""
+    item = proposal_item(history)
+    return item["content"][-PROPOSAL_CHARS:] if item else ""
 
 
 def _outline(store) -> dict[str, Any]:

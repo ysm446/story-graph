@@ -31,6 +31,16 @@ MAX_TOOL_STEPS = 8
 # get_beats 1 回で返す本文の合計文字数の目安(少なくとも 1 シーンは返す)。超えた分は next_from_index で続きを取らせる。
 # 全件を一度に返すと ctx 8192 の 31B ではそれだけで溢れる(2026-10-30 レビュー)
 GET_BEATS_CHAR_BUDGET = 6000
+
+
+def beats_budget_for(ctx: int | None) -> int:
+    """相談チャットで get_beats が 1 回に返す本文の上限(字)。サーバーのコンテキスト長が大きければ広げる。
+
+    固定の 6000 字だと、650 字のシーンで 10 個ほどしか 1 回で読めない。Gemma 31B は打ち切りの続きを読まずに、
+    読めた前半だけで答える(2026-12-20。制作チャットの章レビューで確認)。相談チャットはターンの中の取得結果を
+    全部積むので、1 回ぶんは ctx の 1/4 の字数まで(ctx 24000 以下は今までと同じ)。
+    """
+    return max(GET_BEATS_CHAR_BUDGET, (ctx or 0) // 4)
 # 以前のターンのツール結果はこの文字数を超えたら 1 行の要約に畳んで送る(保存はそのまま)。
 # 毎ターン全履歴を送るので、畳まないと章を 1〜2 回読んだだけで ctx を使い切る
 PAST_TOOL_RESULT_KEEP = 600
@@ -278,8 +288,11 @@ def _tool_get_beats(store: Store, path: list[str], args: dict[str, Any], scope: 
             continue
         if beats and chars >= budget:
             remaining = sum(1 for nid in path[i:to_i] if requested is None or nid in requested)
+            # 「打ち切りました」だけだと、Gemma 31B は続きを読まずに読めた分だけで答える。残りの件数と、
+            # 答える前に読むことを書く
             truncated = {"next_from_index": i + 1, "remaining": remaining,
-                         "note": f"本文の量の上限で打ち切りました。続きは from_index={i + 1} で取得してください"
+                         "note": f"本文の量の上限で打ち切りました。まだ {remaining} シーンを読んでいません。"
+                                 f"依頼が対象の全体に関わるなら、答える前に続きを from_index={i + 1} で取得してください"
                                  + ("(node_ids は同じ指定のまま)" if requested is not None else "")
                                  + "。必要なシーンだけに絞ると早く済みます"}
             break
@@ -1221,6 +1234,7 @@ async def _chat_impl(
 
     # このターンの始まり。ここより前のツール結果は畳んで送る(history_for_llm)
     current_from = _current_turn_start(history)
+    beats_budget: int | None = None  # 最初に get_beats を呼ぶときに、サーバーのコンテキスト長から決める
 
     def messages() -> list[dict[str, Any]]:
         return [{"role": "system", "content": system}, *history_for_llm(history, current_from)]
@@ -1280,7 +1294,9 @@ async def _chat_impl(
                     else:
                         payload = {"error": f"unknown tool: {name}"}
                 else:
-                    payload = dispatch_tool(store, name, args, path, scope)
+                    if name == "get_beats" and beats_budget is None:
+                        beats_budget = beats_budget_for(await llm.server_ctx(base_url))
+                    payload = dispatch_tool(store, name, args, path, scope, beats_budget=beats_budget)
                 history.append(
                     {
                         "role": "tool",

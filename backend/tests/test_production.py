@@ -2063,3 +2063,20 @@ def test_get_beats_returns_more_per_read_on_a_large_ctx(store):
     assert small["truncated"]["remaining"] > 0 and len(small["beats"]) < small["total"]
     assert "truncated" not in large and len(large["beats"]) == large["total"] == 16
     assert production.beats_read_budget(None) == production.chat_agent.GET_BEATS_CHAR_BUDGET
+
+
+def test_the_approved_proposal_reaches_the_executing_step_in_full(store):
+    """「この案で進めて」: 直前の応答(案)は切らずに渡し、作業が進んで直近の枠から外れても残す。"""
+    proposal = "整えた本文の案:\\n" + "".join(f"第{i}文。" for i in range(1, 601)) + "\\n直した点: 重複を削った。"
+    history = [{"role": "user", "content": "古い相談"}, {"role": "assistant", "content": "古い長い返事" * 500},
+               {"role": "user", "content": "文章を整える"}, {"role": "assistant", "content": proposal},
+               {"role": "user", "content": "この案で進めて", "execute": True}]
+    def sent(items):
+        messages = production.build_messages(store, items, "この案で進めて", True, production.ProductionPolicy(store), None, [], [])
+        return [m["content"] for m in messages if m["role"] == "assistant"]
+    assert len(proposal) > production.PAST_MESSAGE_LIMIT
+    first = sent(history)
+    assert first[-1] == proposal and first[0].endswith("(以下省略)")  # 案は全文、ほかの過去の発言は今までどおり切る
+    # 作業中の報告が 12 件を超えても、案は残る
+    later = history + [{"role": "assistant", "content": f"報告{i}"} for i in range(14)]
+    assert sent(later)[0] == proposal and len(sent(later)) == 13

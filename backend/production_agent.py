@@ -967,10 +967,19 @@ def build_messages(store, history, message, execute, policy, previous_checkpoint
     system += cancelled_text
     # 各ステップで最新図を作り、本文を含むツール結果は直近だけ保持する。
     # step は読み取りの手順の記録(画面の時系列用)。LLM へ渡す会話には入れない。
-    conversation = [{"role": m["role"], "content": _clip(message_content(m), PAST_MESSAGE_LIMIT)} for m in history
-                    if m.get("role") in ("user", "assistant") and not m.get("operation") and not m.get("snapshot")
-                    and not m.get("step") and not m.get("plan") and not m.get("undo") and not m.get("stale_notice")
-                    and m.get("instruction", {}).get("status") != "unapplied"][-12:]
+    past = [m for m in history
+            if m.get("role") in ("user", "assistant") and not m.get("operation") and not m.get("snapshot")
+            and not m.get("step") and not m.get("plan") and not m.get("undo") and not m.get("stale_notice")
+            and m.get("instruction", {}).get("status") != "unapplied"]
+    # 今回の依頼の直前の応答(相談で出した案)。「この案で進めて」はこれを実行するので、切らずに渡し、
+    # 作業が進んで直近 12 件から外れても残す。ほかの発言と同じ 1500 字で切ると、整えた本文の案(全文)の後半が
+    # 実行側に渡らず、承認した案と違う本文が保存される(2026-12-20)。
+    proposal = production_plan.proposal_item(history)
+    recent = past[-12:]
+    if proposal is not None and any(m is proposal for m in past) and not any(m is proposal for m in recent):
+        recent = [proposal, *recent]
+    conversation = [{"role": m["role"], "content": _clip(message_content(m), recent_budget(ctx) if m is proposal else PAST_MESSAGE_LIMIT)}
+                    for m in recent]
     messages = [{"role": "system", "content": system}, *conversation]
     messages.append({"role": "user", "content": "物語全体の接続図(最新): " + chat_agent.story_graph_text(store)
                      + (scene_length_hint(store) if execute else "")
