@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { api, assetUrl } from '../api'
+import { api, assetUrl, voiceApi, type VoiceProfile, type VoiceProfileList } from '../api'
 import CharacterEditor, { DEFAULT_CHAR_COLOR } from './CharacterEditor'
 import PlaceEditor, { DEFAULT_PLACE_COLOR } from './PlaceEditor'
 import RelationGraph from '../RelationGraph'
@@ -9,10 +9,13 @@ import UnsavedBadge from '../UnsavedBadge'
 import CharAvatar from '../CharAvatar'
 import SettingDocumentEditor, { type SettingDocumentEdits } from './SettingDocumentEditor'
 import MediaLibrary from './MediaLibrary'
+import VoiceProfilePage, { voiceUsers } from './VoiceProfilePage'
 import type { SettingDocument } from '../types'
 
-/** 資料の種類。「関係図」はキャラクターの表示方法として扱う。「メディア」は作品全体の画像の一覧 */
-type Tab = 'characters' | 'places' | 'settings' | 'media'
+/** 資料の種類。「関係図」はキャラクターの表示方法として扱う。「声」(読み上げの声)と「メディア」(作品全体の画像の一覧)は
+ *  作品の素材で、サイドバーでは区切り線の下に置く(docs/design/voice.md §5) */
+type Tab = 'characters' | 'places' | 'settings' | 'voices' | 'media'
+type ListKind = 'characters' | 'places' | 'settings' | 'voices'
 
 /** 資料庫。キャラクターと場所を同じシェル(リサイズ可能なサイドバー + 編集ペイン)で扱う。
  *  場所も登録制のエンティティなので、庫としては同じ性格のもの(docs/design/places.md)。 */
@@ -43,7 +46,7 @@ function CharactersMode(): React.JSX.Element {
   const [libraryVersion, setLibraryVersion] = useState(0)
   const reloadSequence = useRef(0)
   const [tab, setTab] = useState<Tab>('characters')
-  const [expanded, setExpanded] = useState({ characters: true, places: true, settings: true })
+  const [expanded, setExpanded] = useState({ characters: true, places: true, settings: true, voices: true })
   // キャラクターの見せ方(一覧+編集 ⇄ 関係図)。場所には無い切り替えなので、タブとは別に持つ
   const [showRelations, setShowRelations] = useState(false)
   const [characters, setCharacters] = useState<Character[]>([])
@@ -53,6 +56,9 @@ function CharactersMode(): React.JSX.Element {
   const [groups, setGroups] = useState<Group[]>([])
   const [egoCharId, setEgoCharId] = useState<string | null>(null)
   const [selectedPlaceId, setSelectedPlaceId] = useState<string | null>(null)
+  // 読み上げの声。ほかの資料と違い、編集欄はその場で保存する(未保存ガードの対象外)
+  const [voices, setVoices] = useState<VoiceProfileList | null>(null)
+  const [selectedVoiceId, setSelectedVoiceId] = useState<string | null>(null)
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const selectedIdRef = useRef(selectedId)
   selectedIdRef.current = selectedId
@@ -90,17 +96,21 @@ function CharactersMode(): React.JSX.Element {
 
   const selected = characters.find((c) => c.id === selectedId) ?? null
   const selectedPlace = places.find((p) => p.id === selectedPlaceId) ?? null
+  const selectedVoice = voices?.profiles.find((p) => p.id === selectedVoiceId) ?? null
 
   const reload = async (refreshDraft = false): Promise<void> => {
     const sequence = ++reloadSequence.current
-    const [chars, placeList, g, documentList, groupList] = await Promise.all([
+    const [chars, placeList, g, documentList, groupList, voiceList] = await Promise.all([
       api.listCharacters(),
       api.listPlaces(),
       api.getGraph(),
       api.listSettingDocuments(),
-      api.listGroups()
+      api.listGroups(),
+      // 声は TTS の設定が無くても読める一覧だが、読めなくてもほかの資料は出す
+      voiceApi.list().catch(() => null)
     ])
     if (sequence !== reloadSequence.current) return
+    if (voiceList) setVoices(voiceList)
     setCharacters(chars)
     setPlaces(placeList)
     setDocuments(documentList)
@@ -164,7 +174,30 @@ function CharactersMode(): React.JSX.Element {
     followedTarget.current = target
   }, [workspace.productionTarget, characters, places, documents, workspace.libraryDirty])
 
-  const handleCreate = async (kind: Tab): Promise<void> => {
+  const reloadVoices = useCallback(async (): Promise<void> => {
+    setVoices(await voiceApi.list())
+  }, [])
+  const replaceVoice = useCallback((profile: VoiceProfile): void => {
+    setVoices((prev) => (prev ? { ...prev, profiles: prev.profiles.map((p) => (p.id === profile.id ? profile : p)) } : prev))
+  }, [])
+  const openCharacter = useCallback((characterId: string): void => {
+    setTab('characters'); setShowRelations(false); setExpanded((value) => ({ ...value, characters: true })); setSelectedId(characterId)
+  }, [])
+
+  const handleCreate = async (kind: ListKind): Promise<void> => {
+    if (kind === 'voices') {
+      if (creating) return
+      setCreating(true); setCreateError('')
+      try {
+        const created = await voiceApi.create({ name: `声 ${(voices?.profiles.length ?? 0) + 1}` })
+        await reloadVoices()
+        setSelectedVoiceId(created.id)
+        setTab('voices')
+        setExpanded((value) => ({ ...value, voices: true }))
+      } catch (error) { setCreateError(`声を追加できませんでした: ${String(error)}`) }
+      finally { setCreating(false) }
+      return
+    }
     if (kind === 'settings') {
       if (creating) return
       setCreating(true); setCreateError('')
@@ -227,8 +260,9 @@ function CharactersMode(): React.JSX.Element {
         <div className="px-3 py-2 text-[13px] font-medium" style={{ color: 'var(--text)' }}>資料庫</div>
         {createError && <p role="alert" className="px-3 text-[11px]" style={{ color: 'var(--danger-text)' }}>{createError}</p>}
         <nav aria-label="資料の種類と一覧" data-view-ok className="inspector-scrollbar min-h-0 flex-1 overflow-y-auto px-2 pb-2">
-          {([['characters', 'キャラクター'], ['places', '場所'], ['settings', '設定資料']] as const).map(([kind, label]) => (
-            <section key={kind} className="mb-2">
+          {([['characters', 'キャラクター'], ['places', '場所'], ['settings', '設定資料'], ['voices', '声']] as const).map(([kind, label]) => (
+            // 声から下(声・メディア)は作品の素材。資料(事典)と区切り線で分ける
+            <section key={kind} className={kind === 'voices' ? 'mb-2 mt-3 border-t pt-3' : 'mb-2'} style={kind === 'voices' ? { borderColor: 'var(--border)' } : undefined}>
               <div className="flex flex-wrap items-center gap-1">
                 <button onClick={() => setExpanded((value) => ({ ...value, [kind]: !value[kind] }))}
                   aria-expanded={expanded[kind]} aria-controls={`library-${kind}`}
@@ -279,7 +313,22 @@ function CharactersMode(): React.JSX.Element {
                     <span className="min-w-0 flex-1 truncate">{place.name}</span>
                     {place.id === selectedPlaceId && placeUnsaved && <UnsavedBadge />}
                   </button>
-                )) : filteredDocuments.map((document) => (
+                )) : kind === 'voices' ? (voices?.profiles ?? []).map((profile) => {
+                  const users = voices ? voiceUsers(voices, characters, profile.id) : []
+                  return (
+                    <button key={profile.id} onClick={() => { setTab('voices'); setSelectedVoiceId(profile.id) }}
+                      className="mb-0.5 flex w-full min-w-0 items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[12px]"
+                      style={{ background: tab === 'voices' && profile.id === selectedVoiceId ? 'var(--accent-soft)' : undefined, color: tab === 'voices' && profile.id === selectedVoiceId ? 'var(--text)' : 'var(--text-dim)' }}
+                      data-tip={users.length ? `${profile.name}(${users.join('、')})` : `${profile.name}(未使用)`}>
+                      <span className="min-w-0 flex-1 truncate">{profile.name}</span>
+                      <span className="max-w-[45%] shrink-0 truncate text-[11px]" style={{ color: 'var(--text-faint)' }}>{users.length ? users.join('、') : '未使用'}</span>
+                      {/* 参照音声を外したままだと文ごとに声色が揺れるので、戻し忘れに気づけるよう一覧にも出す */}
+                      {profile.ref_paths.length > 0 && !profile.ref_enabled && (
+                        <span className="shrink-0 rounded px-1 text-[10px]" style={{ background: 'var(--bg-input)', color: 'var(--text-faint)' }}>参照オフ</span>
+                      )}
+                    </button>
+                  )
+                }) : filteredDocuments.map((document) => (
                   <button key={document.id} onClick={() => { setTab('settings'); setSelectedDocumentId(document.id) }}
                     className="mb-0.5 flex w-full min-w-0 items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[12px]"
                     style={{ background: tab === 'settings' && document.id === selectedDocumentId ? 'var(--accent-soft)' : undefined, color: 'var(--text)' }} data-tip={document.title}>
@@ -287,7 +336,7 @@ function CharactersMode(): React.JSX.Element {
                     {documentEdits.ids.includes(document.id) && <UnsavedBadge />}
                   </button>
                 ))}
-                {(kind === 'characters' ? characters : kind === 'places' ? places : documents).length === 0 && <p className="px-2 py-2 text-[11px]" style={{ color: 'var(--text-faint)' }}>まだ{label}がありません</p>}
+                {(kind === 'characters' ? characters : kind === 'places' ? places : kind === 'voices' ? voices?.profiles ?? [] : documents).length === 0 && <p className="px-2 py-2 text-[11px]" style={{ color: 'var(--text-faint)' }}>まだ{label}がありません</p>}
               </div>
             </section>
           ))}
@@ -313,10 +362,25 @@ function CharactersMode(): React.JSX.Element {
         />
       </div>
       <main className="inspector-scrollbar min-w-0 flex-1 overflow-y-auto p-6">
+        {tab === 'voices' && (voices && selectedVoice ? (
+          <VoiceProfilePage
+            list={voices}
+            profile={selectedVoice}
+            characters={characters}
+            onListChanged={reloadVoices}
+            onProfileChanged={replaceVoice}
+            onOpenCharacter={openCharacter}
+            onDeleted={() => setSelectedVoiceId(null)}
+          />
+        ) : (
+          <div className="flex h-full items-center justify-center text-[13px]" style={{ color: 'var(--text-faint)' }}>
+            左のリストから声を選択、または追加してください
+          </div>
+        ))}
         {tab === 'media' && (
           <MediaLibrary onOpenOwner={(ownerType, ownerId) => {
             if (ownerType === 'character') {
-              setTab('characters'); setShowRelations(false); setExpanded((value) => ({ ...value, characters: true })); setSelectedId(ownerId)
+              openCharacter(ownerId)
             } else {
               setTab('places'); setExpanded((value) => ({ ...value, places: true })); setSelectedPlaceId(ownerId)
             }

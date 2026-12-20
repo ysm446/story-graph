@@ -8,7 +8,7 @@ import { askConfirm } from './ConfirmDialog'
 
 // 設定 →「音声読み上げ」。この PC に持つ TTS の環境: サーバーの稼働・接続先・モデルフォルダ・追加パラメータ・
 // インストール(docs/design/voice.md)。画像生成(ComfyUI)のセクションと同じ並びにしてある。
-// 声・読み辞書・読み方・音声キャッシュ(作品ごと)は「読み上げの声」(VoiceLibrarySettings.tsx)に置く
+// 声(作品ごと)は資料庫の「声」(modes/VoiceProfilePage.tsx)、読み辞書・読み方・音声キャッシュ(作品ごと)は「読み上げ方」(VoiceLibrarySettings.tsx)に置く
 export default function VoiceSettingsSection({
   values,
   setValues,
@@ -161,7 +161,7 @@ export default function VoiceSettingsSection({
   return (
     <>
       <p className="settings-field-hint">
-        声の作成と割り当て・読み辞書・読み上げの速さは、「この作品」の「読み上げの声」にあります。
+        声の作成と割り当ては資料庫の「声」に、読み辞書・読み上げの速さは「この作品」の「読み上げ方」にあります。
       </p>
       <div className="settings-card">
         <div className="settings-field">

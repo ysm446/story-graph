@@ -1,13 +1,12 @@
 import { useEffect, useState } from 'react'
 import { api, type TtsStatus } from './api'
 import ReadingDictCard from './ReadingDictCard'
-import VoiceProfilesCard from './VoiceProfilesCard'
 import VoiceRateSelect from './VoiceRateSelect'
 import { fmtBytes } from './modes/settings/format'
 
-// 設定 →「読み上げの声」。作品(ライブラリ)ごとに持つ読み上げの設定: 声の割り当てと声の一覧・読み辞書・
-// 読み方・音声キャッシュ(docs/design/voice.md)。サーバーとエンジン(この PC の設定)は「音声読み上げ」
-// (VoiceSettings.tsx)に置く
+// 設定 →「読み上げ方」。作品(ライブラリ)ごとに持つ読み上げの設定: 読み辞書・読み方・音声キャッシュ
+// (docs/design/voice.md)。声そのもの(作成・編集・語り手への割り当て)は作品の素材なので資料庫の「声」
+// (modes/VoiceProfilePage.tsx)に、サーバーとエンジン(この PC の設定)は「音声読み上げ」(VoiceSettings.tsx)に置く
 export default function VoiceLibrarySection({
   values,
   save
@@ -46,10 +45,9 @@ export default function VoiceLibrarySection({
   return (
     <>
       <p className="settings-field-hint">
+        声の作成と、語り手・相談チャットへの割り当ては、資料庫の「声」にあります。
         TTS サーバーの起動・エンジン・インストールは、環境設定の「音声読み上げ」にあります。
       </p>
-
-      <VoiceProfilesCard />
 
       <ReadingDictCard value={values.tts_reading_dict} save={save} />
 

@@ -88,7 +88,7 @@ const SECTIONS = [
   { id: 'agent', label: '制作エージェントへの指示', group: 'work' },
   { id: 'imageprompts', label: '画像生成プロンプト', group: 'work' },
   { id: 'promptio', label: '書き出し / 読み込み', group: 'work' },
-  { id: 'voices', label: '読み上げの声', group: 'work' },
+  { id: 'voices', label: '読み上げ方', group: 'work' },
   { id: 'memory', label: '記憶の検索', group: 'work' },
   { id: 'display', label: '画面', group: 'work' },
   { id: 'backup', label: 'バックアップ', group: 'work' },
@@ -904,7 +904,7 @@ export default function SettingsMode(): React.JSX.Element {
             <VoiceSettingsSection values={values} setValues={setValues} save={save} />
           </Section>
 
-          <Section id="voices" current={section} title="読み上げの声">
+          <Section id="voices" current={section} title="読み上げ方">
             <VoiceLibrarySection values={values} save={save} />
           </Section>
 

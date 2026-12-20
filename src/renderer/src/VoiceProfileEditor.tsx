@@ -22,7 +22,7 @@ const POLISH_TASK_LABEL = '声の説明を整える'
 // 参照音声にするときの目安。これより短いと、手本として声が安定しにくい
 const MIN_REF_SECONDS = 8
 
-/** 声(voice_profiles)1 つの編集欄。設定の「読み上げの声」とキャラクター画面の両方で使う。
+/** 声(voice_profiles)1 つの編集欄。資料庫の「声」とキャラクター画面の両方で使う。
  *  欄ごとに、欄外へフォーカスが移ったときに保存する(設定画面の他の欄と同じ約束)。 */
 export default function VoiceProfileEditor({
   profile,
