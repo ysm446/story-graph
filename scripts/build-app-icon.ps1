@@ -1,4 +1,4 @@
-param([string]$Source = 'assets/story-graph-flow-blue-purple-v3.png')
+param([string]$Source = 'assets/story-graph-branch.png')
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Drawing
 $root = Split-Path $PSScriptRoot -Parent
