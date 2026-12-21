@@ -17,6 +17,7 @@ from __future__ import annotations
 import math
 import os
 
+import irodori_pinned  # noqa: F401 — モデルの版の固定(irodori_tts より先に読み込む。§2.3)
 import irodori_tts.checkpoint
 import irodori_tts.generation
 import torch

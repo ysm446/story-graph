@@ -9,7 +9,8 @@
       "HF_HOME": "{models_dir}/hf-cache",
       "IRODORI_HF_CHECKPOINT": "dena-ai/Irodori-TTS-v5-Small-PDD-4step",
       "IRODORI_PDD_STEPS": "4",
-      "IRODORI_PRELOAD": "true"
+      "IRODORI_PRELOAD": "true",
+      "STORY_GRAPH_HF_PINS": "dena-ai/Irodori-TTS-v5-Small-PDD-4step@a18e2a2f21398e3b870af86110804d551a6d216c;Aratako/Semantic-DACVAE-Japanese-32dim@2ad9673b0a5e8c81a387e50fe5a83b5d9af97444"
     }
   },
   "default_port": 8087,

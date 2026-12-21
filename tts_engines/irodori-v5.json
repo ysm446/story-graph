@@ -8,11 +8,12 @@
     "setup": [["{uv}", "sync", "--extra", "cu128"]]
   },
   "launch": {
-    "cmd": ["{uv}", "run", "--no-sync", "python", "-m", "irodori_openai_tts", "--host", "{host}", "--port", "{port}"],
+    "cmd": ["{uv}", "run", "--no-sync", "python", "{repo_dir}/tts_engines/launchers/irodori_pinned.py", "--host", "{host}", "--port", "{port}"],
     "env": {
       "HF_HOME": "{models_dir}/hf-cache",
       "IRODORI_HF_CHECKPOINT": "Aratako/Irodori-TTS-v5-Small",
-      "IRODORI_PRELOAD": "true"
+      "IRODORI_PRELOAD": "true",
+      "STORY_GRAPH_HF_PINS": "Aratako/Irodori-TTS-v5-Small@5711efc30245cec9d40568fecca4a3f209fb982c;Aratako/Semantic-DACVAE-Japanese-32dim@2ad9673b0a5e8c81a387e50fe5a83b5d9af97444"
     }
   },
   "default_port": 8089,

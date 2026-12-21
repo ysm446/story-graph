@@ -1,7 +1,7 @@
 # 音声読み上げ(TTS 連携)— 朗読台本と差し替え可能なエンジン
 
 作成日時: 2026-09-28 19:58
-更新日時: 2026-12-20 18:49
+更新日時: 2026-12-22 07:48
 
 ローカルの TTS で清書(鑑賞モードの散文)を読み上げる仕組みの設計メモ。2026-09-28 のユーザー発案。
 最初のエンジンは [Irodori-TTS](https://github.com/Aratako/Irodori-TTS)(Aratako、MIT)とするが、
@@ -158,6 +158,30 @@ v5-Small の DiT だけを Parallel Decoding Distillation で蒸留し、40 ス�
   - VRAM: 合成後で +6.7GB(v5 と同じくらい)
   - アプリのバックエンド経由(隔離したライブラリ)で、状態の表示・起動・合成・キャッシュ・v5 へ切り替えたときの停止まで通した
   - **声の質・タグの効き方は耳で確かめていない**(波形が無音・雑音でないことだけ数値で見た)
+
+### 2.3 モデルの版の固定(`irodori-v5` / `irodori-v5-pdd`。2026-12-22)
+
+Irodori-TTS-Server はモデル(`IRODORI_HF_CHECKPOINT`)とコーデック(`Aratako/Semantic-DACVAE-Japanese-32dim`)を、
+起動のたびに**版を指定せずに(`main` を)** Hugging Face から取りに行く。上流が README やメタデータを直しただけでも
+`model.safetensors` のハッシュが変わり(2026-12-16 の「Remove arxiv id from metadata」)、手元に前の版があるのに
+4.7GB を取り直そうとする。取得が途中で止まると、ヘルスチェックが通らないまま起動しない(2026-12-22 のユーザー報告)。
+
+- 起動口 [tts_engines/launchers/irodori_pinned.py](../../tts_engines/launchers/irodori_pinned.py) が
+  `huggingface_hub.snapshot_download` / `hf_hub_download` を包み、環境変数 `STORY_GRAPH_HF_PINS`
+  (`owner/repo@コミット;...`)に書いたリポジトリだけ、版の指定が無いときにそのコミットを渡す。
+  `irodori_tts` が名前を取り込む前に差し替える必要があるので、蒸留版の起動口(§2.2)も最初にこれを import する。
+  サーバーのフォルダには手を入れない。
+- 固定している版(どちらも 2026-12-18 に合成を確かめた版):
+  | リポジトリ | コミット |
+  |---|---|
+  | `Aratako/Irodori-TTS-v5-Small` | `5711efc`(2026-12-15) |
+  | `dena-ai/Irodori-TTS-v5-Small-PDD-4step` | `a18e2a2`(2026-12-16) |
+  | `Aratako/Semantic-DACVAE-Japanese-32dim` | `2ad9673` |
+- 版を上げるときは、エンジン定義の `STORY_GRAPH_HF_PINS` を書き換える(サーバーのコミットを上げるときと同じく、合成を確かめてから)。
+- 固定の版が手元に無い PC では、その版を取りに行く(版を指定した取得なので、上流がその後に動いても同じものが入る)。
+- v4(`irodori`)は固定していない。サーバーの版が古く(`61012c7`)、同じ包み方が効くかを確かめていないため。
+  上流の v4 のモデルが更新されたら同じことが起きる。
+- **実測(2026-12-22、別ポート)**: v5・蒸留版とも、`main` の取り直しをせずに固定の版のスナップショットを読み、13 秒前後で起動、合成も通る。
 
 ## 3. プロセスと配置(ComfyUI と同じ作法)
 
