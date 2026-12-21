@@ -20,6 +20,7 @@ from typing import Any
 
 import llm
 import tts
+import tts_models
 
 OPEN_QUOTES = "「『"
 CLOSE_QUOTES = "」』"
@@ -737,9 +738,12 @@ def extra_body(settings: dict[str, str]) -> dict[str, Any]:
 # エンジンの切り替えで使われなくなったものは gc(expected_audio + sweep_audio)で消える。
 # 作り直した清書でも変わらなかった文は同じファイル名になるので、消さずに使い回せる
 
-def cache_key(engine_id: str, body: dict[str, Any], voice: dict[str, Any]) -> str:
-    """同じ (エンジン, リクエスト, 参照音声の中身) なら同じ鍵。参照音声は差し替えに気付けるよう
-    パスだけでなく大きさと更新時刻も混ぜる。"""
+def cache_key(
+    engine_id: str, body: dict[str, Any], voice: dict[str, Any], models: dict[str, str] | None = None
+) -> str:
+    """同じ (エンジン, リクエスト, 参照音声の中身, モデルの版) なら同じ鍵。参照音声は差し替えに気付けるよう
+    パスだけでなく大きさと更新時刻も混ぜる。モデルの版は既定から変えたものだけ(tts_models.cache_revisions)。
+    無ければ鍵に入れないので、版を固定する前に作ったキャッシュもそのまま使える。"""
     ref_stats: list[Any] = []
     for ref in voice.get("ref_paths") or []:
         try:
@@ -747,7 +751,10 @@ def cache_key(engine_id: str, body: dict[str, Any], voice: dict[str, Any]) -> st
             ref_stats.append([st.st_size, int(st.st_mtime)])
         except OSError:
             ref_stats.append("missing")
-    payload = json.dumps({"engine": engine_id, "body": body, "ref": ref_stats or None}, sort_keys=True, ensure_ascii=False)
+    key: dict[str, Any] = {"engine": engine_id, "body": body, "ref": ref_stats or None}
+    if models:
+        key["models"] = models
+    payload = json.dumps(key, sort_keys=True, ensure_ascii=False)
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:32]
 
 
@@ -883,7 +890,8 @@ class VoiceBook:
         extra = tts.deep_merge(self.extra, voice.get("params") or {})
         body = tts.build_request(engine, line, voice, extra)
         ext = str(body.get("response_format") or "wav")
-        return f"{cache_key(engine['id'], body, voice)}.{ext}", body
+        models = tts_models.cache_revisions(engine, self.settings)
+        return f"{cache_key(engine['id'], body, voice, models)}.{ext}", body
 
 
 async def speak(

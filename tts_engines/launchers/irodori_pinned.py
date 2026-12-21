@@ -3,11 +3,12 @@
 設計: docs/design/voice.md §2.3。エンジン定義の launch から、Irodori-TTS-Server の Python 環境で実行する
 (アプリの .venv では動かさない)。蒸留版の起動口(irodori_pdd.py)も、最初にこれを import する。
 
-サーバーは起動のたびにモデル(IRODORI_HF_CHECKPOINT)とコーデックを、版を指定せずに(main を)取りに行く。
-上流が README やメタデータを直しただけでも model.safetensors のハッシュが変わり、手元にあるのに
-数 GB を取り直そうとして、取れなければ起動しない(2026-12-22)。そこで huggingface_hub の
+サーバーは起動のたびにモデル(IRODORI_HF_CHECKPOINT)・コーデック・透かしを、版を指定せずに(main を)取りに行く。
+シンボリックリンクを作れない Windows では HF のキャッシュが版ごとにファイルを丸ごと持つので、上流が README を
+直しただけでも main が進むと、中身の同じ数 GB を取り直そうとし、取れなければ起動しない(2026-12-22)。そこで huggingface_hub の
 snapshot_download / hf_hub_download を包み、STORY_GRAPH_HF_PINS に書いたリポジトリだけ、
 版の指定が無いときに固定の版を渡す。サーバーのフォルダには手を入れない。
+版はアプリが決める(エンジン定義の models と設定。backend/tts_models.py)。
 
 STORY_GRAPH_HF_PINS の書式: "owner/repo@<コミット>;owner/repo@<コミット>"。空なら何もしない。
 """

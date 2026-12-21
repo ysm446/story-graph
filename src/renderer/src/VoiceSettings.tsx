@@ -5,6 +5,7 @@ import AutoTextarea from './AutoTextarea'
 import { useElapsedSeconds } from './useElapsed'
 import { fmtBytes } from './modes/settings/format'
 import { askConfirm } from './ConfirmDialog'
+import VoiceModelVersions from './VoiceModelVersions'
 
 // 設定 →「音声読み上げ」。この PC に持つ TTS の環境: サーバーの稼働・接続先・モデルフォルダ・追加パラメータ・
 // インストール(docs/design/voice.md)。画像生成(ComfyUI)のセクションと同じ並びにしてある。
@@ -399,7 +400,7 @@ export default function VoiceSettingsSection({
           )}
           <p className="settings-field-hint">
             エンジンのサーバーを git で取得して下の「サーバーの置き場」に置き、uv で専用の Python
-            環境(PyTorch 込みで数 GB)を作ります。git が必要です。uv が無ければアプリの .venv に入れて使います。モデルは初回の起動時に取得します。
+            環境(PyTorch 込みで数 GB)を作ります。git が必要です。uv が無ければアプリの .venv に入れて使います。モデルは初回の起動時に取得します(版は下の「モデルの版」で固定しています)。
           </p>
         </div>
         <div className="settings-field">
@@ -446,6 +447,8 @@ export default function VoiceSettingsSection({
           </p>
         </div>
       </div>
+
+      <VoiceModelVersions engineId={status?.engine.id} />
     </>
   )
 }

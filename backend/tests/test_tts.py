@@ -216,16 +216,17 @@ def test_pdd_engine_shares_v5_server_and_request_format(tmp_path):
     assert {e["id"] for e in tts.list_engines()} == {"irodori", "irodori-v5", "irodori-v5-pdd"}
 
 
-def test_v5_engines_pin_model_and_codec_revisions(tmp_path):
-    """v5 と蒸留版は、モデルとコーデックの版を固定した起動口で起こす(上流の main が動いても取り直さない)。"""
+def test_irodori_engines_pin_model_revisions(tmp_path):
+    """Irodori のエンジンは、モデル・コーデック・透かしの版を固定した起動口で起こす(上流の main が動いても取り直さない)。"""
     settings = {"tts_server_dir_irodori-v5": str(tmp_path / "v5"), "tts_models_dir": str(tmp_path)}
-    for engine_id in ("irodori-v5", "irodori-v5-pdd"):
+    for engine_id in ("irodori", "irodori-v5", "irodori-v5-pdd"):
         engine = tts.get_engine(engine_id)
         cmd, env = tts_manager.launch_spec(engine, settings, "uv")
         launcher = Path(cmd[cmd.index("python") + 1])
         assert launcher.is_file() and launcher.parent == tts.ENGINES_DIR / "launchers"
         pins = dict(p.rsplit("@", 1) for p in env["STORY_GRAPH_HF_PINS"].split(";"))
-        assert set(pins) == {env["IRODORI_HF_CHECKPOINT"], "Aratako/Semantic-DACVAE-Japanese-32dim"}
+        model = env.get("IRODORI_HF_CHECKPOINT", "Aratako/Irodori-TTS-v4-Small")  # v4 はサーバーの既定のモデル
+        assert set(pins) == {model, "Aratako/Semantic-DACVAE-Japanese-32dim", "sony/silentcipher"}
         assert all(len(rev) == 40 for rev in pins.values())  # ブランチ名ではなくコミット
 
 

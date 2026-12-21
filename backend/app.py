@@ -58,6 +58,7 @@ import system_info
 import tts
 import tts_installer
 import tts_manager
+import tts_models
 import validation
 import voice
 from comfy_manager import ComfyManager
@@ -1571,6 +1572,117 @@ async def tts_uninstall() -> dict[str, Any]:
     except (RuntimeError, OSError) as e:
         raise HTTPException(500, str(e))
     return await asyncio.to_thread(tts_installer.status, engine["id"], settings)
+
+
+# ---- TTS のモデルの版(docs/design/voice.md §2.3) ----
+
+_tts_model_busy: set[str] = set()  # 取得中のリポジトリ(同じものを二重に取らない・取得中は掃除しない)
+
+
+def _tts_models_payload(engine: dict[str, Any], settings: dict[str, str]) -> dict[str, Any]:
+    models_dir = tts_manager.resolve_models_dir(settings)
+    return {
+        "engine": engine["id"],
+        "models": tts_models.status(engine, settings, models_dir),
+        "cache_dir": str(tts_models.hub_cache_dir(models_dir)),
+        "busy": sorted(_tts_model_busy),
+    }
+
+
+async def _stop_tts_using(repo: str) -> bool:
+    """自分で起こしたサーバーがそのリポジトリを使っていれば止める(次の読み上げで新しい版で起動する)。"""
+    info = tts_mgr.status()
+    if not info["spawned"] or not info["spawned_engine"]:
+        return False
+    try:
+        uses = any(m["repo"] == repo for m in tts_models.models(tts.get_engine(info["spawned_engine"])))
+    except (OSError, ValueError):
+        return False
+    if uses:
+        await tts_mgr.stop_async()
+    return uses
+
+
+class TtsModelIn(BaseModel):
+    repo: str
+
+
+class TtsModelUpdateIn(BaseModel):
+    repo: str
+    revision: str
+    changed_files: list[str] = []
+    download_bytes: int = 0
+
+
+@app.get("/tts/models")
+async def tts_models_status() -> dict[str, Any]:
+    settings = store.get_settings()
+    return await asyncio.to_thread(_tts_models_payload, _tts_engine(), settings)
+
+
+@app.post("/tts/models/check")
+async def tts_models_check() -> dict[str, Any]:
+    """上流の最新の版と、使うファイルが変わったかを調べる(ネットワーク)。"""
+    return {"results": await tts_models.check(_tts_engine(), store.get_settings())}
+
+
+@app.post("/tts/models/update")
+async def tts_models_update(body: TtsModelUpdateIn) -> StreamingResponse:
+    engine = _tts_engine()
+    with _bad_request():
+        tts_models.find_model(engine, body.repo)
+    if body.repo in _tts_model_busy:
+        raise HTTPException(409, f"{body.repo} は取得中です")
+    settings = store.get_settings()
+    models_dir = tts_manager.resolve_models_dir(settings)
+
+    async def run() -> AsyncIterator[dict[str, Any]]:
+        _tts_model_busy.add(body.repo)
+        try:
+            source = tts_models.update(
+                engine, body.repo, body.revision, body.changed_files, settings, models_dir, body.download_bytes
+            )
+            async for progress in source:
+                if progress["phase"] == "switch":
+                    store.set_settings(progress["settings"])
+                    if await _stop_tts_using(body.repo):
+                        yield {"phase": "step", "label": "動いていたサーバーを止めました(次の読み上げで新しい版で起動します)"}
+                    continue
+                yield progress
+        finally:
+            _tts_model_busy.discard(body.repo)
+
+    return _progress_sse(run())
+
+
+@app.post("/tts/models/revert")
+async def tts_models_revert(body: TtsModelIn) -> dict[str, Any]:
+    engine = _tts_engine()
+    if body.repo in _tts_model_busy:
+        raise HTTPException(409, f"{body.repo} は取得中です")
+    settings = store.get_settings()
+    with _bad_request():
+        patch = tts_models.revert_settings(engine, body.repo, settings, tts_manager.resolve_models_dir(settings))
+    store.set_settings(patch)
+    stopped = await _stop_tts_using(body.repo)
+    return {**await asyncio.to_thread(_tts_models_payload, engine, store.get_settings()), "stopped": stopped}
+
+
+@app.post("/tts/models/cleanup")
+async def tts_models_cleanup(body: TtsModelIn) -> dict[str, Any]:
+    """どのエンジンも使わない版と、途中で切れた取得の残りを消す。"""
+    engine = _tts_engine()
+    if body.repo in _tts_model_busy:
+        raise HTTPException(409, f"{body.repo} は取得中です。終わってから消してください")
+    settings = store.get_settings()
+    try:
+        with _bad_request():
+            freed = await asyncio.to_thread(
+                tts_models.cleanup, engine, body.repo, settings, tts_manager.resolve_models_dir(settings)
+            )
+    except OSError as e:
+        raise HTTPException(500, f"消せないファイルがありました(サーバーが使っている可能性があります): {e}")
+    return {**await asyncio.to_thread(_tts_models_payload, engine, settings), "freed_bytes": freed}
 
 
 def _render_or_404(render_id: str) -> dict[str, Any]:

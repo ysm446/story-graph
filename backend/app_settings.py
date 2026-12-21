@@ -36,7 +36,8 @@ APP_KEYS = frozenset({
 })
 # ComfyUI は接続先・モデル・生成パラメータ・ネガティブプロンプトまで、すべてアプリ単位。
 # tts_server_dir_<engine> は TTS サーバー本体の置き場(エンジンごと。tts_installer.install_dir)
-APP_PREFIXES = ("comfy_", "tts_server_dir_")
+# tts_model_rev:<repo> / tts_model_prev:<repo> は TTS のモデルの版(モデルのキャッシュは PC にある。tts_models)
+APP_PREFIXES = ("comfy_", "tts_server_dir_", "tts_model_")
 
 
 def is_app_key(key: str) -> bool:

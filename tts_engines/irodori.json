@@ -8,12 +8,17 @@
     "setup": [["{uv}", "sync", "--extra", "cu128"]]
   },
   "launch": {
-    "cmd": ["{uv}", "run", "--no-sync", "python", "-m", "irodori_openai_tts", "--host", "{host}", "--port", "{port}"],
+    "cmd": ["{uv}", "run", "--no-sync", "python", "{repo_dir}/tts_engines/launchers/irodori_pinned.py", "--host", "{host}", "--port", "{port}"],
     "env": {
       "HF_HOME": "{models_dir}/hf-cache",
       "IRODORI_PRELOAD": "true"
     }
   },
+  "models": [
+    {"repo": "Aratako/Irodori-TTS-v4-Small", "revision": "4c92c7ee2bb15c19a97cf4e86d24fd6bf33b0135", "files": ["model.safetensors", "tokenizer/*"], "label": "モデル"},
+    {"repo": "Aratako/Semantic-DACVAE-Japanese-32dim", "revision": "2ad9673b0a5e8c81a387e50fe5a83b5d9af97444", "files": ["weights.pth"], "label": "音声コーデック"},
+    {"repo": "sony/silentcipher", "revision": "a1c4d021905e0dc5b24be5f68db5fc4dba410ee1", "files": ["*"], "label": "透かし"}
+  ],
   "default_port": 8088,
   "health_path": "/health",
   "startup_timeout_sec": 900,

@@ -23,6 +23,7 @@ from urllib.parse import urlsplit
 import managed_process
 import tts
 import tts_installer
+import tts_models
 
 log = logging.getLogger(__name__)
 
@@ -63,6 +64,9 @@ def launch_spec(engine: dict[str, Any], settings: dict[str, str], uv: str | None
     if not cmd:
         raise RuntimeError(f"{engine['id']} の定義に launch.cmd がありません")
     env = tts.fill(spec.get("env") or {}, values) or {}
+    if tts_models.models(engine):
+        # モデルの版の固定(起動口 irodori_pinned.py が読む。docs/design/voice.md §2.3)
+        env["STORY_GRAPH_HF_PINS"] = tts_models.pins_env(engine, settings)
     return [str(a) for a in cmd], {k: str(v) for k, v in env.items()}
 
 

@@ -1,7 +1,7 @@
 # 音声読み上げ(TTS 連携)— 朗読台本と差し替え可能なエンジン
 
 作成日時: 2026-09-28 19:58
-更新日時: 2026-12-22 07:48
+更新日時: 2026-12-22 08:23
 
 ローカルの TTS で清書(鑑賞モードの散文)を読み上げる仕組みの設計メモ。2026-09-28 のユーザー発案。
 最初のエンジンは [Irodori-TTS](https://github.com/Aratako/Irodori-TTS)(Aratako、MIT)とするが、
@@ -159,29 +159,60 @@ v5-Small の DiT だけを Parallel Decoding Distillation で蒸留し、40 ス�
   - アプリのバックエンド経由(隔離したライブラリ)で、状態の表示・起動・合成・キャッシュ・v5 へ切り替えたときの停止まで通した
   - **声の質・タグの効き方は耳で確かめていない**(波形が無音・雑音でないことだけ数値で見た)
 
-### 2.3 モデルの版の固定(`irodori-v5` / `irodori-v5-pdd`。2026-12-22)
+### 2.3 モデルの版(固定と、設定からの更新。2026-12-22)
 
-Irodori-TTS-Server はモデル(`IRODORI_HF_CHECKPOINT`)とコーデック(`Aratako/Semantic-DACVAE-Japanese-32dim`)を、
-起動のたびに**版を指定せずに(`main` を)** Hugging Face から取りに行く。上流が README やメタデータを直しただけでも
-`model.safetensors` のハッシュが変わり(2026-12-16 の「Remove arxiv id from metadata」)、手元に前の版があるのに
-4.7GB を取り直そうとする。取得が途中で止まると、ヘルスチェックが通らないまま起動しない(2026-12-22 のユーザー報告)。
+Irodori-TTS-Server はモデル(`IRODORI_HF_CHECKPOINT`)・コーデック(`Aratako/Semantic-DACVAE-Japanese-32dim`)・
+透かし(`sony/silentcipher`)を、起動のたびに**版を指定せずに(`main` を)** Hugging Face から取りに行く。
+**シンボリックリンクを作れない Windows**(この PC。開発者モードでない)では HF のキャッシュが版ごとに実ファイルを持つので、
+上流が README を直しただけでも `main` が進むと、**中身の同じファイル**を丸ごと取り直す。取得が途中で止まると、
+ヘルスチェックが通らないまま起動しない(2026-12-22 のユーザー報告。v5 の `model.safetensors` 4.7GB は
+`4d96f8a`・`5711efc`・`041d283` でハッシュが同じなのに、版が進むたびに取り直していた)。
 
+**版を固定する**(3 エンジンとも):
+
+- エンジン定義の `models` に、サーバーが取りに行くリポジトリ・既定の版(コミット)・使うファイル(`files`。HF の
+  `allow_patterns` と同じ書き方)・表示名を書く。
 - 起動口 [tts_engines/launchers/irodori_pinned.py](../../tts_engines/launchers/irodori_pinned.py) が
   `huggingface_hub.snapshot_download` / `hf_hub_download` を包み、環境変数 `STORY_GRAPH_HF_PINS`
-  (`owner/repo@コミット;...`)に書いたリポジトリだけ、版の指定が無いときにそのコミットを渡す。
-  `irodori_tts` が名前を取り込む前に差し替える必要があるので、蒸留版の起動口(§2.2)も最初にこれを import する。
-  サーバーのフォルダには手を入れない。
-- 固定している版(どちらも 2026-12-18 に合成を確かめた版):
-  | リポジトリ | コミット |
-  |---|---|
-  | `Aratako/Irodori-TTS-v5-Small` | `5711efc`(2026-12-15) |
-  | `dena-ai/Irodori-TTS-v5-Small-PDD-4step` | `a18e2a2`(2026-12-16) |
-  | `Aratako/Semantic-DACVAE-Japanese-32dim` | `2ad9673` |
-- 版を上げるときは、エンジン定義の `STORY_GRAPH_HF_PINS` を書き換える(サーバーのコミットを上げるときと同じく、合成を確かめてから)。
-- 固定の版が手元に無い PC では、その版を取りに行く(版を指定した取得なので、上流がその後に動いても同じものが入る)。
-- v4(`irodori`)は固定していない。サーバーの版が古く(`61012c7`)、同じ包み方が効くかを確かめていないため。
-  上流の v4 のモデルが更新されたら同じことが起きる。
-- **実測(2026-12-22、別ポート)**: v5・蒸留版とも、`main` の取り直しをせずに固定の版のスナップショットを読み、13 秒前後で起動、合成も通る。
+  (`owner/repo@コミット;...`)に書いたリポジトリだけ、版の指定が無いときにそのコミットを渡す。値は `tts_manager.launch_spec` が
+  `models` と設定から作る(`tts_models.pins_env`)。`irodori_tts` が名前を取り込む前に差し替える必要があるので、
+  蒸留版の起動口(§2.2)も最初にこれを import する。サーバーのフォルダには手を入れない。
+- v4 のサーバー(`61012c7`)も同じ呼び方(キーワードの `repo_id`、huggingface_hub 1.26)なので同じ起動口で動く(2026-12-22 に別ポートで確認)。
+- 定義の既定の版:
+  | リポジトリ | コミット | 使うエンジン |
+  |---|---|---|
+  | `Aratako/Irodori-TTS-v4-Small` | `4c92c7e` | v4 |
+  | `Aratako/Irodori-TTS-v5-Small` | `5711efc` | v5 |
+  | `dena-ai/Irodori-TTS-v5-Small-PDD-4step` | `a18e2a2` | 蒸留版 |
+  | `Aratako/Semantic-DACVAE-Japanese-32dim` | `2ad9673`(重みは `47376ee` から同じ) | 3 つとも |
+  | `sony/silentcipher` | `a1c4d02` | 3 つとも |
+- 固定の版が手元に無い PC では、起動時にその版を取りに行く(版を指定した取得なので、上流がその後に動いても同じものが入る)。
+
+**設定から更新する**(設定 →「音声読み上げ」の「モデルの版」。`backend/tts_models.py`、画面は `VoiceModelVersions.tsx`):
+
+- 更新した版はアプリ単位の設定 `tts_model_rev:<repo>`、その前の版は `tts_model_prev:<repo>` に持つ(PC ごと。キャッシュは PC にあるため)。
+  **リポジトリごと**なので、コーデックと透かしは 1 か所で上げれば 3 つのエンジンに効く(画面に「〜と共通です」を出す)。
+  定義の既定の版を上げるのは今までどおりエンジン定義の `models` を書き換える(合成を確かめてから)。
+- **更新を確認**(`POST /tts/models/check`): 上流の履歴(`list_repo_commits`)から、いまの版より新しい更新の題名を並べ、
+  いまの版と最新の版で**使うファイルのハッシュ**(`list_repo_tree` の LFS の sha256 / blob id)を比べる。
+  `latest`(最新)・`same_files`(新しい版はあるが使うファイルは同じ。**版は動かさない** —— 動かすと Windows では同じ中身を取り直すだけ)・
+  `changed`(変わったファイルと取得する大きさ)・`error`(30 秒で応答が無いなど)。
+- **更新**(`POST /tts/models/update`、SSE): 変わっていないファイルを前の版のスナップショットからハードリンク(だめならコピー)で
+  新しい版のスナップショットに置き、HF の取得は変わったファイルだけになるようにしてから、**別プロセス**(`backend/hf_fetch.py`。
+  止まったときに中止できるように)で取得する。**取得が最後まで終わって、使うファイルがそろってから設定を切り替える**。
+  中止(SSE の切断)・失敗では版を切り替えない。切り替えたら、自分で起こしたサーバーがそのリポジトリを使っていれば止める
+  (次の読み上げで新しい版で起動する。外部で起動したサーバーは止めない)。進み具合は、取得を始めてからキャッシュに書かれた大きさのおおよそ。
+- **前の版に戻す**(`POST /tts/models/revert`): 前の版が手元にあるときだけ。いまの版と入れ替える。
+- **使っていない版を消す**(`POST /tts/models/cleanup`): どのエンジンも使っていない版のスナップショットと、途中で切れた取得の残り
+  (`blobs/*.incomplete`)を消す。残すのは、いまの版・前の版・定義の既定の版(全エンジンぶん)。取得中は消さない。
+- **音声キャッシュの鍵**(§6)には、既定から変えた版だけを混ぜる(`tts_models.cache_revisions`)。既定の版のままなら
+  鍵は固定する前と同じなので、作ってあった音声をそのまま使う。版を変えると、その版の音声は作り直しになる。
+- 取得には**アプリの .venv の huggingface_hub** を使う(サーバーの .venv ではない)。キャッシュの形式はどちらでも同じ。
+
+- **実測(2026-12-22)**: 3 エンジンとも別ポートで起動口から起こし、固定の版のスナップショットを読んで 13 秒前後で起動、合成も通る。
+  更新を確認は実際の HF で、v5 のモデルが `same_files`(041d283 の README の変更だけ)、ほかは `latest`。
+  取得から切り替え・前の版に戻すまでは、小さな公開リポジトリ(`hf-internal-testing/tiny-random-gpt2`)を隔離したキャッシュで通した。
+  **数 GB のモデルの実際の更新は、まだ一度も通していない**(上流に中身の変わった版がまだ無い)。
 
 ## 3. プロセスと配置(ComfyUI と同じ作法)
 
@@ -533,7 +564,7 @@ CREATE TABLE IF NOT EXISTS voice_profiles(
   (SSE のチャンク配信は使わない。行が短く、行単位のキャッシュと相性がよいため)。body を重ねる順は §2。
   TTS サーバーが止まっていれば、このときに起動する。
 - **キャッシュ**: `assets/audio/<sha256 の先頭 32 桁>.opus`。hash の材料は (engine_id, 重ねた後の body,
-  参照音声の大きさと更新時刻)。いつでも作り直せるので、**外部バックアップの zip には入れない**(`backup.write_zip`)。
+  参照音声の大きさと更新時刻、既定から変えたモデルの版(§2.3。無ければ入れない))。いつでも作り直せるので、**外部バックアップの zip には入れない**(`backup.write_zip`)。
   - **形式は opus**(Ogg Opus、48kHz モノラル、約 62kbps)。同じ行の wav(768kbps)の約 1/12。
     1 分あたり約 0.47MB で、5 分のシーンで 2〜3MB。エンジン定義の `request.response_format` で決める
   - **掃除は「いま読むと使う音声」だけを残す方式**(2026-09-28 ユーザーと決定)。最新の清書(シーン × プリセット ×
@@ -628,6 +659,7 @@ CREATE TABLE IF NOT EXISTS voice_profiles(
 | `tts_engine` | `irodori` | 使うエンジン(`tts_engines/<id>.json`)。`irodori`(v4)・`irodori-v5`・`irodori-v5-pdd`(v5 の蒸留版。§2.2) |
 | `tts_base_url` | エンジンの `default_port` から | 起動済みサーバーの URL。応答すればそれを使う |
 | `tts_models_dir` | `D:\ai-models\tts`(無ければ空) | モデルの置き場 |
+| `tts_model_rev:<repo>` / `tts_model_prev:<repo>` | 空(= 定義の `models` の版) | モデルの版といまの前の版(リポジトリごと。アプリ単位。§2.3) |
 | `tts_server_dir_<engine>` | 空(= `runtime/tts/<engine>/`) | サーバー本体の置き場(エンジンごと。アプリ単位の設定)。指した先はアプリから消さない。サーバーを共用するエンジン(§2.2)は相手のキーを見る |
 | `tts_narrator_profile` | 空 | 語り手の声(`voice_profiles.id`) |
 | `tts_chat_profile` | 空 | 相談チャットの声(空なら語り手の声) |

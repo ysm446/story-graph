@@ -479,6 +479,14 @@ export const api = {
   ttsStop: () => request<{ stopped: boolean }>('/tts/stop', { method: 'POST' }),
   ttsUninstall: () => request<TtsStatus>('/tts/uninstall', { method: 'POST' }),
   ttsClearCache: () => request<{ removed: number; files: number; bytes: number }>('/tts/cache/clear', { method: 'POST' }),
+  /** いまのエンジンが使う Hugging Face のモデルの版(docs/design/voice.md §2.3) */
+  ttsModels: () => request<TtsModels>('/tts/models'),
+  /** 上流の最新の版と、使うファイルが変わったか(ネットワーク) */
+  ttsModelsCheck: () => request<{ results: TtsModelCheck[] }>('/tts/models/check', { method: 'POST' }),
+  ttsModelRevert: (repo: string) =>
+    request<TtsModels & { stopped: boolean }>('/tts/models/revert', { method: 'POST', body: JSON.stringify({ repo }) }),
+  ttsModelCleanup: (repo: string) =>
+    request<TtsModels & { freed_bytes: number }>('/tts/models/cleanup', { method: 'POST', body: JSON.stringify({ repo }) }),
   /** 読み上げに使う朗読台本。保存が無ければ規則ベースで作り、前の清書の台本から同じ文の行を引き継ぐ */
   voiceScript: (renderId: string) => request<VoiceScript>(`/renders/${encodeURIComponent(renderId)}/voice_script`),
   /** 作者が直した台本を保存する */
@@ -988,6 +996,59 @@ export type TtsInstallProgress =
   | { phase: 'log'; line: string }
   | { phase: 'done'; path: string; seconds: number }
   | { phase: 'error'; message: string }
+
+export interface TtsModel {
+  repo: string
+  label: string
+  revision: string
+  default_revision: string
+  /** その版の使うファイルが手元にそろっているか */
+  cached: boolean
+  previous: string | null
+  previous_cached: boolean
+  /** 同じモデルを使うほかのエンジン(版はリポジトリごとなので、変えると一緒に変わる) */
+  shared_with: string[]
+  /** どのエンジンも使わない版と、途中で切れた取得の残りの大きさ */
+  unused_bytes: number
+}
+
+export interface TtsModels {
+  engine: string
+  models: TtsModel[]
+  cache_dir: string
+  /** 取得中のリポジトリ */
+  busy: string[]
+}
+
+export interface TtsModelCheck {
+  repo: string
+  current: string
+  /** latest = 最新 / same_files = 新しい版はあるが使うファイルは同じ / changed = 使うファイルが変わった */
+  state: 'latest' | 'same_files' | 'changed' | 'error'
+  message?: string
+  latest?: string
+  latest_date?: string
+  commits?: { id: string; title: string; date: string }[]
+  more_commits?: number
+  current_unknown?: boolean
+  changed_files?: string[]
+  download_bytes?: number
+}
+
+export type TtsModelUpdateProgress =
+  | { phase: 'step'; label: string }
+  | { phase: 'progress'; bytes: number; total: number }
+  | { phase: 'done'; revision: string; previous: string; seconds: number }
+  | { phase: 'error'; message: string }
+
+/** モデルの新しい版を取得し、終わったら切り替える。abort で中止(版は切り替えない) */
+export function ttsModelUpdateStream(
+  body: { repo: string; revision: string; changed_files: string[]; download_bytes: number },
+  onProgress: (p: TtsModelUpdateProgress) => void,
+  signal?: AbortSignal
+): Promise<void> {
+  return postSse('/tts/models/update', body, onProgress, signal)
+}
 
 /** TTS サーバーのインストール(git clone + uv sync)。進捗を逐次受け取る。abort でキャンセル */
 export function ttsInstallStream(onProgress: (p: TtsInstallProgress) => void, signal?: AbortSignal): Promise<void> {
