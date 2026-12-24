@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { api, assetUrl, uploadAsset } from '../api'
+import CharacterMemories from '../CharacterMemories'
 import CharacterVoicePanel from '../CharacterVoicePanel'
 import ImageCropModal, { type CropState } from '../ImageCropModal'
 import RefImagePanel from '../RefImagePanel'
@@ -49,7 +50,7 @@ export default function CharacterEditor({
   onStartedEditing
 }: {
   character: Character
-  /** 出番の図(登場するシーン)。資料庫だけが渡す(詳細欄の人物専用の表示では出さない) */
+  /** 出番の図(登場するシーン)と物語の中の記憶。資料庫だけが渡す(詳細欄の人物専用の表示では出さない) */
   usage?: SceneUsageProps
   /** 保存・画像の変更のあとに呼ぶ(親が一覧を読み直す) */
   onChanged: () => Promise<void>
@@ -468,6 +469,7 @@ export default function CharacterEditor({
       {usage && (
         <SceneUsage kind="character" entityId={character.id} name={character.name || '(名前なし)'} color={character.color} {...usage} />
       )}
+      {usage && <CharacterMemories charId={character.id} {...usage} />}
       {/* 読み上げの声(docs/design/voice.md §5)。選んだその場で保存する */}
       <CharacterVoicePanel character={character} onChanged={onChanged} />
       {onDeleted && (

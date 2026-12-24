@@ -816,7 +816,14 @@ store.save_chat_messages(chat['id'], [
     const placeId = (n) => places.find((p) => p.name === n).id
     // 正史の末尾に場所を空欄にしたシーン(港を引き継ぐ)、2 番目のシーンから分岐(老技師だけ)
     await post('/nodes/' + byTitle(example.scenes[3].title) + '/insert_after', { title: '翌朝', beat: '翌朝の港。', cast: [charId('ケン')] })
-    await post('/nodes', { title: '別の道', beat: '橋を迂回する。', cast: [charId('老技師')], location: placeId('北の橋'), parent_id: byTitle(example.scenes[1].title) })
+    const detour = await post('/nodes', { title: '別の道', beat: '橋を迂回する。', cast: [charId('老技師')], location: placeId('北の橋'), parent_id: byTitle(example.scenes[1].title) })
+    const put = async (path, body) => { const r = await fetch(base + path, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }); if (!r.ok) throw new Error(await r.text()) }
+    const memory = (name, content) => ({ type: 'memory_add', payload: { char: charId(name), content, emotion: 0, importance: 0.5, refs: [] } })
+    await put('/nodes/' + byTitle(example.scenes[0].title) + '/events', { events: [memory('ケン', '記憶その一'), memory('ケン', '記憶その二'), memory('老技師', '他人の記憶')] })
+    await put('/nodes/' + byTitle(example.scenes[3].title) + '/events', { events: [memory('ケン', '記憶その三')] })
+    await put('/nodes/' + detour.id + '/events', { events: [memory('ケン', '分岐の記憶')] })
+    const firstChapter = (await (await fetch(base + '/groups')).json()).find((g) => g.title === '第一幕 出発')
+    await put('/groups/' + firstChapter.id + '/digest', { events: [{ type: 'memory_compress', payload: { char: charId('ケン'), replaces: [], summary: '第一幕のまとめ', importance: 0.6 } }] })
     await new Promise((done) => { win.webContents.once('did-finish-load', () => done()); win.webContents.reload() })
     for (let i = 0; i < 60; i++) { if (await js(`[...document.querySelectorAll('.react-flow__node')].some(e=>e.textContent.includes('第一幕'))`)) break; await pause(200) }
     await pause(400)
@@ -831,6 +838,17 @@ store.save_chat_messages(chat['id'], [
     await assert(`['第一幕 出発','第二幕 橋','第三幕 帰港'].every(t => ${section('登場するシーン')}.textContent.includes(t))`, '図の上に章の帯が出る')
     await assert(`!${section('登場するシーン')}.querySelector('[data-usage-thumb]')`, '挿絵が 1 枚も無い作品では、サムネイルの行を出さない')
     writeFileSync(join(target, 'usage-character.png'), (await win.webContents.capturePage()).toPNG())
+    // 物語の中の記憶(CharacterMemories): 正史の記憶を章ごとに。最新の章だけ開き、まとめは折りたたみ、分岐は件数だけ
+    const mem = section('物語の中の記憶')
+    const chapters = `[...${mem}.querySelectorAll('[data-memory-chapter]')]`
+    await assert(`${chapters}.length === 2 && ${chapters}.map(e => e.open).join() === 'false,true'`, '記憶は章ごとに並び、最新の章だけ開いている')
+    await assert(`${mem}.textContent.includes('物語の中の記憶(正史)3') && ${mem}.textContent.includes('正史に乗っていないシーンの記憶が 1 件') && !${mem}.textContent.includes('分岐の記憶') && !${mem}.textContent.includes('他人の記憶')`, '正史の記憶だけを数え、分岐は件数だけ、ほかの人物の記憶は出さない')
+    await js(`${chapters}[0].querySelector('summary').click()`)
+    await pause(200)
+    await assert(`${chapters}[0].open && ${chapters}[0].querySelectorAll('[data-memory-scene]').length === 1 && ${chapters}[0].textContent.includes('記憶その一') && ${chapters}[0].textContent.includes('記憶その二') && !${chapters}[0].querySelector('[data-memory-digest]').open`, '章を開くと同じシーンの記憶が 1 枚にまとまり、章のまとめは閉じて添えられる')
+    await js(`${mem}.scrollIntoView({ block: 'start' })`)
+    await pause(300)
+    writeFileSync(join(target, 'character-memories.png'), (await win.webContents.capturePage()).toPNG())
     await clickRow('老技師')
     await assert(`${section('登場するシーン')}.textContent.includes('登場するシーン3') && ${section('登場するシーン')}.textContent.includes('分岐: 「${example.scenes[1].title}」から') && ${cols('登場するシーン')}.includes('1. 別の道')`, '老技師は正史 2 + 分岐 1 で、分岐の行に「別の道」が出る')
     await clickRow('港')

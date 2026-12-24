@@ -43,7 +43,8 @@ interface Chain {
   path: StoryNode[]
 }
 
-function canonPathOf(graph: StoryGraph): StoryNode[] {
+/** 正史のシーンを根から順に並べる(目印は除く)。人物のページの記憶(CharacterMemories)でも使う */
+export function canonPathOf(graph: StoryGraph): StoryNode[] {
   const canonChildren = new Map(graph.edges.filter((e) => e.is_canon).map((e) => [e.from_node, e.to_node]))
   const hasParent = new Set(graph.edges.map((e) => e.to_node))
   const nodeById = new Map(graph.nodes.map((n) => [n.id, n]))
