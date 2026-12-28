@@ -2511,6 +2511,13 @@ print(chat['id'])
   await pause(200)
   await assert(`(() => {const v=document.querySelector('textarea[aria-label="制作への依頼"]').value;return v.includes('章ID: ${chapter.id}') && v.includes('保存内容は変更せず') && !window.workspaceSuggestionSent})()`, 'Shift＋クリックの章レビューは章IDを含む依頼文を入力するだけで送信しない')
   await input('textarea[aria-label="制作への依頼"]', '')
+  await chip('章「制作で改名した章」の因果と引きをレビュー', true)
+  await pause(200)
+  await assert(`(() => {const v=document.querySelector('textarea[aria-label="制作への依頼"]').value;const n=document.querySelectorAll('[aria-label="制作の依頼候補"] button').length;return v.includes('章ID: ${chapter.id}') && v.includes('だから') && v.includes('保存内容は変更しない') && document.querySelector('[aria-label="制作チャットの送信モード"] [aria-pressed="true"]').textContent==='相談する' && n<=4 && !window.workspaceSuggestionSent})()`, '章の因果と引きのレビューは相談として章IDと観点を含む依頼文を入れる(章の候補は最大4件)')
+  await js(`document.querySelector('[aria-label="制作の依頼候補"]').scrollIntoView({block:'center'})`)
+  await pause(200)
+  writeFileSync(join(target, 'chapter-story-flow-chip.png'), (await win.webContents.capturePage()).toPNG())
+  await input('textarea[aria-label="制作への依頼"]', '')
   // 条件パネル(指示 / 作業メモ / 変更範囲)は「作業対象を追う」の行に開閉ボタンとして並ぶ
   const panelButton = (label) => `[...document.querySelectorAll('button[aria-expanded]')].find(e=>e.textContent.startsWith('${label}'))`
   const followButton = `[...document.querySelectorAll('button')].find(e=>e.textContent.includes('作業対象を追う'))`

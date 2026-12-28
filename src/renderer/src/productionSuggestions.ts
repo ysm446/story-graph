@@ -15,6 +15,24 @@ export interface ProductionSuggestion { label: string; text: string; execute: bo
 /** 画像の依頼(backend の production_guard.IMAGE_REQUEST_PATTERN と同じ形) */
 const IMAGE_REQUEST = /(画像|イラスト|絵|アイコン|立ち絵|ポートレート|挿絵).{0,12}?(作|つく|描|生成|出し|用意)/
 
+/** 章の因果と引きのレビューの観点。docs/storytelling.md を短くしたもの(基準を変えたら両方を直す)。
+ * 「設定」などの語を入れない(応答の後の候補が、下の settings の判定で設定案の保存に切り替わる) */
+const STORY_FLOW_REVIEW = `この章の出来事のつながりと、先を読みたくなる力をレビューしてください。前提の矛盾や文章表現の点検は今回の対象外です。
+1. 読む道で隣り合うシーンの間を、次のどれかに分けてください。
+・だから: 前の出来事が、次の行動や状況を生んだ
+・しかし: 前の行動や見込みが、障害や予想外の事実にぶつかった
+・そして: 時間や場所が進んだだけ
+・離れたつながり: 並行する筋、または離れたシーンの伏線や回収
+「だから」「しかし」は、前のシーンのどの出来事が次の誰の判断や状況を変えたかを本文から挙げられるときだけ選んでください。挙げられなければ「そして」とし、「離れたつながり」は相手のシーンを示せるときだけ選んでください。
+2. 「そして」だけを理由に欠点としないでください。余韻、日常、人物への愛着、伏線などの役割も無いまま続く箇所を問題にし、そのシーンを外すと後の何が成り立たなくなるかも確かめてください。
+3. 中心の人物の望みと失敗して失うもの、章の初めと終わりの変化、緊張の緩急、章の終わりの引き（最後の章なら結末の納得感）も見てください。
+
+回答は次の順にしてください。
+・つなぎの一覧: 1組1行で「前のシーン → 次のシーン: 分類（本文の根拠）」
+・うまく働いているつながりを1つ
+・弱い箇所を効き目の大きい順に3つまで: シーン名、本文の根拠、読者への影響、改善案。無ければ無いと書く
+点数はつけず、改善案は今ある人物や出来事を生かす小さな変更を優先してください。保存内容は変更しないでください。`
+
 /**
  * 初期版は選択・開いている章・直近の応答・確定済み操作から候補を組み立てる。
  * 選択と章のレビューは会話の起点になるので、会話が空でも出す。章は選択が章カード1つだけか、何も選んでいないときの開いている章。
@@ -22,6 +40,7 @@ const IMAGE_REQUEST = /(画像|イラスト|絵|アイコン|立ち絵|ポート
  * 「この案で進めて」は、応答に案があるときだけ・案を指して出したいので LLM の候補に任せている。
  * proceedFallback は、LLM の候補が使えないとき(設定オフ・未起動・失敗・過去の会話)に代わりを出す指定。
  * 実行として送った依頼の応答(完了報告)の後には出さない。
+ * 候補は最大3件。章のレビューを出すときだけ、「因果と引き」のぶんを足して4件(ほかの候補を押し出さない)。
  */
 export function productionSuggestions(messages: ContextMessage[], selection: ProductionSelectedNode[],
   chapter: { id: string; title: string } | null = null, proceedFallback = true,
@@ -55,7 +74,9 @@ export function productionSuggestions(messages: ContextMessage[], selection: Pro
     result.push({ label, execute: false, text: `次の選択対象をレビューしてください。対象はこの一覧に固定し、送信時の選択が変わっていても変更しないでください。\n${selection.map((node) => `・${node.title}（${node.kind === 'chapter' ? '章ID' : 'ID'}: ${node.id}）`).join('\n')}\n${review}` })
   } else if (reviewChapter) {
     const title = reviewChapter.title || '無題'
-    result.push({ label: `章「${title}」をレビュー`, execute: false, text: `次の章をレビューしてください。対象はこの章に固定し、送信時の画面や選択が変わっていても変更しないでください。\n・${title}（章ID: ${reviewChapter.id}）\nまず章の構成で読む順と分岐を確認し、その順に本文を読んでください。シーンの前後は本文の並びではなく接続（prev / next）で判断し、章全体の流れも見たうえで、${review}` })
+    const target = `次の章をレビューしてください。対象はこの章に固定し、送信時の画面や選択が変わっていても変更しないでください。\n・${title}（章ID: ${reviewChapter.id}）\nまず章の構成で読む順と分岐を確認し、その順に本文を読んでください。シーンの前後は本文の並びではなく接続（prev / next）で判断`
+    result.push({ label: `章「${title}」をレビュー`, execute: false, text: `${target}し、章全体の流れも見たうえで、${review}` })
+    result.push({ label: `章「${title}」の因果と引きをレビュー`, execute: false, text: `${target}してください。\n\n${STORY_FLOW_REVIEW}` })
   } else {
     // 作品全体の画面で何も選んでいない: 全部を読む全体レビュー(章のまとめだけで済ませる軽い版は、作品が大きくなって遅いと感じたら足す)
     result.push({ label: '作品全体をレビュー', execute: false, text: `作品全体をレビューしてください。対象は作品全体に固定し、送信時の画面や選択が変わっていても変更しないでください。
@@ -95,5 +116,5 @@ export function productionSuggestions(messages: ContextMessage[], selection: Pro
 肉付けした本文の全文と、主に足した箇所を短く示してください。${pending}`
     })
   }
-  return result.slice(0, 3)
+  return result.slice(0, reviewChapter ? 4 : 3)
 }
