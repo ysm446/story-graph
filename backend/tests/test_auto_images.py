@@ -411,6 +411,35 @@ def test_scene_request_draws_illustration_with_cast_references(store, fake_comfy
     assert aya["id"] == "aya" and port["id"] == "port" and node["id"] == "first"
 
 
+def test_scene_prompt_numbers_only_references_whose_file_exists(store, fake_comfy, monkeypatch):
+    """参照画像のファイルが無い人物に image1 を割り当てると、残りの人物の絵が別の人として描かれる。"""
+    store.create_character({"id": "aya", "name": "アヤ", "appearance": "黒髪"})
+    store.create_character({"id": "bob", "name": "ボブ", "appearance": "金髪"})
+    outside = Path(store.root) / "outside.png"
+    outside.write_bytes(b"OUT")
+    (Path(store.assets_dir()) / "bob-ref.png").write_bytes(b"BOB")
+    store.update_character("bob", {"ref_image_path": "bob-ref.png"})
+    store.append_node({"id": "first", "title": "出発", "beat": "アヤとボブが港を出る。", "cast": ["aya", "bob"]})
+    prompts = []
+
+    async def chat(messages, **kwargs):
+        prompts.append(messages[1]["content"])
+        return {"content": "the man from image1", "usage": {}}
+
+    async def chat_json(messages, **kwargs):
+        return {"character_ids": ["aya", "bob"]}
+
+    monkeypatch.setattr(llm, "chat", chat)
+    monkeypatch.setattr(llm, "chat_json", chat_json)
+    for missing in ("gone.png", str(outside)):  # 消えたファイルと、素材フォルダの外を指すパス
+        store.update_character("aya", {"ref_image_path": missing})
+        fake_comfy["uploads"].clear()
+        collect(store, [explicit("scene", "first")], fake_comfy["ensure_comfy"])
+        assert "アヤ: no reference image" in prompts[-1] and "ボブ: image1" in prompts[-1]
+        assert fake_comfy["uploads"] == [("bob-ref.png", b"BOB")]
+        assert store.get_node("first")["image_ref_chars"] == ["bob"]
+
+
 def test_generate_images_tool_accepts_scenes_and_rejects_empty_or_marker(store, monkeypatch):
     store.append_node({"id": "first", "title": "出発", "beat": "出発する。", "cast": []})
     store.append_node({"id": "blank", "title": "空", "beat": "", "cast": []})

@@ -177,18 +177,18 @@ async def _draw_scene(store: Any, settings: dict[str, str], node: dict[str, Any]
     # 本文で話す・動く人物だけを絵に入れる(cast 順ではない)。手本もその人物から取る
     focus = await image_gen.choose_scene_focus(node, chars, base_url=llm_base_url, settings=settings)
     others = [c for c in chars if c not in focus]
-    refs = image_gen.select_scene_refs(focus)
+    # 手本に渡せる(ファイルがある)人物だけを選ぶ。プロンプトの image1・image2 は渡す順の番号なので、
+    # 書いたあとで 1 枚欠けると別の人を指してしまう
+    ref_paths = {c["id"]: Path(assets) / Path(c["ref_image_path"]).name for c in focus if c.get("ref_image_path")}
+    ref_data = {cid: (p.name, await asyncio.to_thread(p.read_bytes)) for cid, p in ref_paths.items() if p.is_file()}
+    refs = image_gen.select_scene_refs([c for c in focus if c["id"] in ref_data])
     yield {"stage": f"{label}の挿絵のプロンプトを書いています…", **target}
     res = await llm.chat(image_gen.scene_prompt_messages(node, focus, refs, place, others=others, settings=settings), base_url=llm_base_url,
                          max_tokens=500, temperature=0.5, label="auto_scene_image_prompt")
     prompt = image_gen._clean_prompt(res.get("content") or "")
     if not prompt:
         raise RuntimeError("画像プロンプトが空でした")
-    ref_files = []
-    for c in refs:
-        p = Path(assets) / c["ref_image_path"]
-        if p.is_file():
-            ref_files.append((p.name, await asyncio.to_thread(p.read_bytes)))
+    ref_files = [ref_data[c["id"]] for c in refs]
     yield {"stage": f"{label}の挿絵を描いています…", **target}
     png, seed = await image_gen.generate_scene_image(settings, prompt, ref_files, comfy_base_url=comfy_base_url, variant=variant)
     name = await image_gen.save_png(assets, png)
