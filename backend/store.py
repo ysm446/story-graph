@@ -2594,19 +2594,17 @@ class Store:
         章の境界に付いたまま効く。出口がまだ無い章(移行前)はルートの末尾で代用。
         """
         rows = self.conn.execute(
-            "SELECT id, digest_events FROM groups WHERE digest_events IS NOT NULL"
+            """SELECT g.id, g.digest_events, n.id AS out_id FROM groups g
+               LEFT JOIN nodes n ON n.group_id = g.id AND n.kind = 'chapter_out'
+               WHERE g.digest_events IS NOT NULL ORDER BY n.rowid"""
         ).fetchall()
-        if not rows:
-            return {}
-        digests = {r["id"]: json.loads(r["digest_events"]) for r in rows}
-        result: dict[str, list[dict[str, Any]]] = {}
-        for g in self.list_groups():
-            if g["id"] not in digests:
-                continue
-            boundary = g["out_id"] or (g["route"][-1] if g["route"] else None)
-            if boundary:
-                result[boundary] = digests[g["id"]]
-        return result
+        boundaries = {r["id"]: r["out_id"] for r in rows}
+        if not all(boundaries.values()):
+            # 出口がまだ無い章だけ、章の読む道を導出する(状態を求めるたびに呼ばれるので、普段は導出しない)
+            tails = {g["id"]: g["route"][-1] for g in self.list_groups() if g["route"]}
+            boundaries = {gid: out or tails.get(gid) for gid, out in boundaries.items()}
+        digests = {r["id"]: r["digest_events"] for r in rows}
+        return {node_id: json.loads(digests[gid]) for gid, node_id in boundaries.items() if node_id}
 
     def _mark_digest_stale(self, node_id: str) -> None:
         """章のメンバーが編集されたとき、その章のまとめに「要更新」を立てる

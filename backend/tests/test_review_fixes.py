@@ -352,3 +352,21 @@ def test_changed_url_restarts_the_spawned_server(name, monkeypatch):
     assert asyncio.run(mgr.ensure_running({key: old})) == old and log == ["wait"]
     log.clear()
     assert asyncio.run(mgr.ensure_running({key: new})) == new and log == ["kill", "start"]
+
+
+def test_digest_boundary_with_and_without_the_exit_marker(store):
+    """まとめは章の出口に付く。出口がまだ無い章(移行前のデータ)は読む道の末尾で代用する。"""
+    path = store.canon_path()
+    first, second = store.create_group("一", [path[0]]), store.create_group("二", [path[1]])
+    events = {g["id"]: [{"type": "fact_set", "payload": {"scope": "world", "key": g["title"], "value": "v"}}]
+              for g in (first, second)}
+    assert store._digest_by_tail() == {}
+    for gid, digest in events.items():
+        store.save_group_digest(gid, digest)
+    got = store._digest_by_tail()
+    assert set(got) == {first["out_id"], second["out_id"]}
+    assert [e["payload"]["key"] for e in got[second["out_id"]]] == ["二"]
+
+    store.conn.execute("UPDATE nodes SET kind = NULL WHERE id = ?", (second["out_id"],))
+    route = next(g["route"] for g in store.list_groups() if g["id"] == second["id"])
+    assert set(store._digest_by_tail()) == {first["out_id"], route[-1]}
