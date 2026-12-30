@@ -97,3 +97,14 @@ def test_suggest_returns_nothing_without_a_reply_or_for_other_chats(store, monke
     store.save_chat_messages(consult["id"], [{"role": "user", "content": "質問"}, {"role": "assistant", "content": "回答"}])
     assert asyncio.run(production_suggest.suggest(store, "fake", consult["id"])) == []
     assert calls == []
+
+
+@pytest.mark.parametrize("notice", ["undo", "undo_done", "stale_notice", "memory_review", "memory_revision", "outcome", "auto_image"])
+def test_last_exchange_skips_the_notices_after_a_run(notice):
+    """変更のあった実行の後には「戻せます」などの知らせが続く。候補はその手前の返答から作る。"""
+    messages = [
+        {"role": "user", "content": "空の描写を足して", "execute": True},
+        {"role": "assistant", "content": "描写を足しました。帰還の動機が弱いままです。"},
+        {"role": "assistant", "content": "知らせの文", notice: {"id": "x"}},
+    ]
+    assert production_suggest.last_exchange(messages)[1] == "描写を足しました。帰還の動機が弱いままです。"

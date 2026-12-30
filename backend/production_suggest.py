@@ -15,6 +15,7 @@ from __future__ import annotations
 from typing import Any
 
 import llm
+from production_plan import NOTICE_KEYS
 from store import Store
 
 MAX_SUGGESTIONS = 3  # 案が2つあると「進めて」だけで2枠使うので、もう1枠残す
@@ -62,7 +63,7 @@ def last_exchange(messages: list[dict[str, Any]]) -> tuple[dict[str, Any], str] 
         return None
     reply = next((m["content"].strip() for m in reversed(messages[index + 1:])
                   if m.get("role") == "assistant" and isinstance(m.get("content"), str) and m["content"].strip()
-                  and not any(m.get(key) for key in ("operation", "snapshot", "step", "instruction", "instruction_review"))), None)
+                  and not any(m.get(key) for key in NOTICE_KEYS)), None)
     return (messages[index], reply) if reply else None
 
 
