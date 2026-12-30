@@ -174,13 +174,13 @@ def test_shared_server_installs_host_engine(runtime, tmp_path, monkeypatch):
 
 def test_is_installed_matches_status_without_counting_files(tmp_path, monkeypatch):
     """サーバーの起動前の確認。数万ファイルの容量を数えると、その間ほかの API まで止まる。"""
-    key = tts_installer.server_dir_key(tts_installer.server_id("irodori"))
+    key = inst.server_dir_key(inst.server_id("irodori"))
     settings = {key: str(tmp_path / "server")}
-    assert not tts_installer.is_installed("irodori", settings)  # フォルダが無い
+    assert not inst.is_installed("irodori", settings)  # フォルダが無い
     (tmp_path / "server").mkdir()
-    assert not tts_installer.is_installed("irodori", settings)  # 途中で失敗した(目印が無い)
-    (tmp_path / "server" / tts_installer.MARKER_NAME).write_text("{}", encoding="utf-8")
+    assert not inst.is_installed("irodori", settings)  # 途中で失敗した(目印が無い)
+    (tmp_path / "server" / inst.MARKER_NAME).write_text("{}", encoding="utf-8")
     with monkeypatch.context() as m:
-        m.setattr(tts_installer, "dir_size", lambda path: pytest.fail("容量を数えている"))
-        assert tts_installer.is_installed("irodori", settings)
-    assert tts_installer.status("irodori", settings)["installed"]
+        m.setattr(inst, "dir_size", lambda path: pytest.fail("容量を数えている"))
+        assert inst.is_installed("irodori", settings)
+    assert inst.status("irodori", settings)["installed"]
