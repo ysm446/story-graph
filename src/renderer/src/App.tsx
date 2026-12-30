@@ -98,8 +98,15 @@ function LibraryMenu(): React.JSX.Element {
 
   const applyRoot = async (root: string): Promise<void> => {
     try {
-      await window.storyGraph.switchLibrary(root)
+      // 開けたときだけ「次に起動したときに開くライブラリ」として覚える。先に覚えると、
+      // 開けないフォルダが残って次の起動に失敗する
       await api.switchLibrary(root)
+      try {
+        await window.storyGraph.switchLibrary(root)
+      } catch (e) {
+        if (current) await api.switchLibrary(current) // 覚えられなければ元のライブラリに戻す
+        throw e
+      }
     } catch (e) {
       // 失敗を未処理の reject にすると、メニューが閉じるだけで何も起きないように見える
       showStatusNotice(`ライブラリを切り替えられませんでした: ${String(e)}`)
