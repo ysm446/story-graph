@@ -449,3 +449,20 @@ def test_extract_events_of_a_scene_deleted_while_waiting(store, monkeypatch):
     monkeypatch.setattr(llm_mod, "chat_json", fake)
     with pytest.raises(KeyError):
         asyncio.run(generation.extract_events(store, "http://fake", node["id"]))
+
+
+@pytest.mark.parametrize("edited", [False, True])
+def test_group_digest_stays_stale_when_the_chapter_changes_while_waiting(store, monkeypatch, edited):
+    """まとめの生成中に章のシーンを直したら、古い本文から作ったまとめは「要更新」のまま保存する。"""
+    node = store.append_node({"title": "a", "beat": "古い本文", "cast": ["aya"]})
+    group = store.create_group("一章", [node["id"]])
+
+    async def fake(*args, **kwargs):
+        if edited:
+            store.update_node(node["id"], {"beat": "新しい本文"})
+        return {"summaries": [{"char": "aya", "summary": "要約", "importance": 0.5}]}
+
+    monkeypatch.setattr(llm_mod, "chat_json", fake)
+    saved = asyncio.run(generation.generate_group_digest(store, "http://fake", group["id"]))
+    assert saved["digest_events"][0]["payload"]["summary"] == "要約"
+    assert bool(saved["digest_stale"]) is edited

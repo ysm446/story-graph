@@ -751,8 +751,7 @@ async def generate_group_digest(group_id: str, snapshot: bool = True) -> dict[st
         await snapshots.auto(store, "章のまとめ更新の前", 60)
     try:
         base_url = await llama.ensure_running(store.get_settings())
-        events = await generation.generate_group_digest(store, base_url, group_id)
-        return store.save_group_digest(group_id, events)
+        return await generation.generate_group_digest(store, base_url, group_id)
     except KeyError:
         raise HTTPException(404, "group not found")
     except ValueError as e:

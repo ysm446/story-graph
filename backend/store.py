@@ -2665,8 +2665,11 @@ class Store:
             "UPDATE renders SET stale = 1 WHERE node_id = ?", [(n,) for n in targets]
         )
 
-    def save_group_digest(self, group_id: str, events: list[dict[str, Any]]) -> dict[str, Any]:
-        """章のまとめを保存する。内容が実際に変わったときだけ下流(次章側)へ波及する。"""
+    def save_group_digest(
+        self, group_id: str, events: list[dict[str, Any]], stale: bool = False
+    ) -> dict[str, Any]:
+        """章のまとめを保存する。内容が実際に変わったときだけ下流(次章側)へ波及する。
+        stale=True は、生成を待つ間に章の材料が変わったとき(「要更新」のまま保存する)。"""
         group = self.get_group(group_id)
         if group is None:
             raise KeyError(f"group not found: {group_id}")
@@ -2678,8 +2681,8 @@ class Store:
         old = group.get("digest_events") or []
         changed = fold_mod.canonical_json(prepared) != fold_mod.canonical_json(old)
         self.conn.execute(
-            "UPDATE groups SET digest_events = ?, digest_stale = 0 WHERE id = ?",
-            (json.dumps(prepared, ensure_ascii=False) if prepared else None, group_id),
+            "UPDATE groups SET digest_events = ?, digest_stale = ? WHERE id = ?",
+            (json.dumps(prepared, ensure_ascii=False) if prepared else None, int(stale and bool(prepared)), group_id),
         )
         self._sync_digest_memories(group, old, prepared)
         if changed:

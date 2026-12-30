@@ -1123,13 +1123,10 @@ def _digest_schema(char_ids: list[str]) -> dict[str, Any]:
     }
 
 
-async def generate_group_digest(store: Store, base_url: str, group_id: str) -> list[dict[str, Any]]:
-    """章のまとめ(キャラごとの memory_compress)を生成して返す。保存は呼び出し側。
-
-    replaces には章内で発行された記憶イベントの ID を全部入れる(章境界で
-    生の記憶が要約 1 件に置き換わる)。生の記憶は memories テーブルに残り、
-    清書時の検索やチャットの「圧縮前も含める」で引き続き参照できる。
-    """
+def _digest_material(
+    store: Store, group_id: str
+) -> tuple[list[str], dict[str, list[tuple[str, str]]], int, list[dict[str, str]]]:
+    """章のまとめの材料: まとめる人物、人物ごとの記憶、1 人あたりの件数の上限、LLM へ送る messages。"""
     group = store.get_group(group_id)
     if group is None:
         raise KeyError(f"group not found: {group_id}")
@@ -1188,6 +1185,20 @@ async def generate_group_digest(store: Store, base_url: str, group_id: str) -> l
             ),
         },
     ]
+    return char_ids, memories_by_char, max_entries, messages
+
+
+async def generate_group_digest(store: Store, base_url: str, group_id: str) -> dict[str, Any]:
+    """章のまとめ(キャラごとの memory_compress)を生成して保存する。
+    待つ間に章の材料が変わっていたら「要更新」を残す。
+
+    replaces には章内で発行された記憶イベントの ID を全部入れる(章境界で
+    生の記憶が要約 1 件に置き換わる)。生の記憶は memories テーブルに残り、
+    清書時の検索やチャットの「圧縮前も含める」で引き続き参照できる。
+    """
+    material = _digest_material(store, group_id)
+    title = store.get_group(group_id)["title"]  # type: ignore[index]
+    char_ids, memories_by_char, max_entries, messages = material
     result = await llm.chat_json(
         messages,
         base_url=base_url,
@@ -1195,7 +1206,7 @@ async def generate_group_digest(store: Store, base_url: str, group_id: str) -> l
         temperature=DIGEST_TEMPERATURE,
         # JSON の途中で切れると生成ごと失敗するので、キャラ数 × 件数に合わせて確保する
         max_tokens=min(6144, 1024 + 400 * len(char_ids) * max_entries),
-        label=f"章のまとめ: {group['title']}",
+        label=f"章のまとめ: {title}",
     )
     events: list[dict[str, Any]] = []
     for s in result.get("summaries", []):
@@ -1221,4 +1232,9 @@ async def generate_group_digest(store: Store, base_url: str, group_id: str) -> l
         )
     if not events:
         raise ValueError("まとめを生成できませんでした(LLM の出力が空)")
-    return events
+    # ここから保存まで await しない
+    try:
+        stale = _digest_material(store, group_id) != material
+    except ValueError:  # まとめる人物がいなくなった
+        stale = True
+    return store.save_group_digest(group_id, events, stale=stale)
