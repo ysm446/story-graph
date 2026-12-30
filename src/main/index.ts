@@ -202,9 +202,9 @@ async function startSidecar(): Promise<string> {
  */
 async function stopLlamaServer(): Promise<void> {
   if (!apiBaseUrl) return
-  // ComfyUI もバックエンドが spawn したものは同じ理由で明示的に止める(VRAM を握ったまま残さない)
+  // ComfyUI と TTS サーバーもバックエンドが spawn したものは同じ理由で明示的に止める(VRAM を握ったまま残さない)
   await Promise.allSettled(
-    ['/llm/stop', '/comfy/stop'].map((path) =>
+    ['/llm/stop', '/comfy/stop', '/tts/stop'].map((path) =>
       fetch(`${apiBaseUrl}${path}`, {
         method: 'POST',
         signal: AbortSignal.timeout(4000)
