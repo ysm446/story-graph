@@ -14,7 +14,7 @@ import os
 import sqlite3
 import uuid
 import zipfile
-from collections.abc import AsyncIterator, Iterator
+from collections.abc import AsyncIterator, Coroutine, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Literal
@@ -100,6 +100,29 @@ def _spawn_bg(coro) -> None:
     task = asyncio.create_task(coro)
     _bg_tasks.add(task)
     task.add_done_callback(_bg_tasks.discard)
+
+
+async def _until_disconnect(request: Request, work: Coroutine[Any, Any, Any]) -> Any:
+    """work の結果を返す。待つ間に画面側が取り消したら(接続が切れたら)work も取り消す。
+
+    ふつうの POST は接続が切れてもハンドラが最後まで走るので、画像生成のような長い処理はこれで包む。"""
+    task = asyncio.ensure_future(work)
+
+    async def watch() -> None:
+        while not await request.is_disconnected():
+            await asyncio.sleep(0.5)
+
+    watcher = asyncio.create_task(watch())
+    try:
+        await asyncio.wait({task, watcher}, return_when=asyncio.FIRST_COMPLETED)
+        if not task.done():
+            raise HTTPException(499, "取り消されました")
+        return task.result()
+    finally:
+        watcher.cancel()
+        if not task.done():
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
 
 
 # 読み上げ音声の掃除(docs/design/voice.md §6)。清書の保存・台本や声の設定の変更・シーンの削除の
@@ -2053,7 +2076,7 @@ async def comfy_workflows(check: bool = False) -> dict[str, Any]:
 
 
 @app.post("/characters/{char_id}/ref_image/generate")
-async def character_ref_image_generate(char_id: str, body: RefImageGenerateIn) -> dict[str, Any]:
+async def character_ref_image_generate(char_id: str, body: RefImageGenerateIn, request: Request) -> dict[str, Any]:
     """ComfyUI で参照画像を生成し、assets に**候補として**保存する(ストックにもキャラにも入れない)。
 
     採用は UI の「決定」→ POST /media(生成に使ったセット付き、select)。不採用の候補は参照が
@@ -2066,9 +2089,9 @@ async def character_ref_image_generate(char_id: str, body: RefImageGenerateIn) -
     settings = store.get_settings()
     try:
         base_url = await comfy_mgr.ensure_running(settings)
-        data, seed = await image_gen.generate_character_image(
+        data, seed = await _until_disconnect(request, image_gen.generate_character_image(
             settings, body.prompt, comfy_base_url=base_url, seed=body.seed, variant=body.workflow
-        )
+        ))
     except RuntimeError as e:
         raise HTTPException(500, str(e))
     name = await image_gen.save_png(assets, data)
@@ -2096,7 +2119,7 @@ async def place_image_prompt(place_id: str, body: RefImagePromptIn | None = None
 
 
 @app.post("/places/{place_id}/image/generate")
-async def place_image_generate(place_id: str, body: RefImageGenerateIn) -> dict[str, Any]:
+async def place_image_generate(place_id: str, body: RefImageGenerateIn, request: Request) -> dict[str, Any]:
     """ComfyUI で場所の画像を生成し、assets に**候補として**保存する(キャラの参照画像と同じ流れ)。
 
     採用は UI の「決定」→ POST /media(owner_type='place'、生成に使ったセット付き、select)。
@@ -2108,9 +2131,9 @@ async def place_image_generate(place_id: str, body: RefImageGenerateIn) -> dict[
     settings = store.get_settings()
     try:
         base_url = await comfy_mgr.ensure_running(settings)
-        data, seed = await image_gen.generate_place_image(
+        data, seed = await _until_disconnect(request, image_gen.generate_place_image(
             settings, body.prompt, comfy_base_url=base_url, seed=body.seed, variant=body.workflow
-        )
+        ))
     except RuntimeError as e:
         raise HTTPException(500, str(e))
     name = await image_gen.save_png(assets, data)
@@ -2191,7 +2214,7 @@ class SceneImageGenerateIn(BaseModel):
 
 
 @app.post("/nodes/{node_id}/image/generate")
-async def node_image_generate(node_id: str, body: SceneImageGenerateIn) -> dict[str, Any]:
+async def node_image_generate(node_id: str, body: SceneImageGenerateIn, request: Request) -> dict[str, Any]:
     """場面の挿絵を ComfyUI で生成し、assets に**候補として**保存する(ストックにも挿絵にも入れない)。
     採用は UI の「決定」→ POST /media(生成に使ったセット付き、select)。不採用の候補は gc_assets が回収する。
     使ったプロンプト・追加指示・seed・参照キャラはシーンの生成ウインドウの保存状態に 1 セットで写し
@@ -2211,9 +2234,9 @@ async def node_image_generate(node_id: str, body: SceneImageGenerateIn) -> dict[
     settings = store.get_settings()
     try:
         base_url = await comfy_mgr.ensure_running(settings)
-        data, seed = await image_gen.generate_scene_image(
+        data, seed = await _until_disconnect(request, image_gen.generate_scene_image(
             settings, body.prompt, ref_files, comfy_base_url=base_url, seed=body.seed, variant=body.workflow
-        )
+        ))
     except RuntimeError as e:
         raise HTTPException(500, str(e))
     name = await image_gen.save_png(assets, data)
@@ -2238,7 +2261,7 @@ class ImageEffectIn(BaseModel):
 
 
 @app.post("/images/effect")
-async def image_effect(body: ImageEffectIn) -> dict[str, Any]:
+async def image_effect(body: ImageEffectIn, request: Request) -> dict[str, Any]:
     """できた画像を指示どおりに加工し(鉛筆画にする など)、assets に**候補として**保存する。
 
     生成と同じく、採用は UI の「決定」→ POST /media(戻り値をそのまま渡す。source_path 付き)。
@@ -2255,10 +2278,10 @@ async def image_effect(body: ImageEffectIn) -> dict[str, Any]:
     settings = store.get_settings()
     try:
         base_url = await comfy_mgr.ensure_running(settings)
-        data, seed, workflow = await image_gen.generate_effect_image(
+        data, seed, workflow = await _until_disconnect(request, image_gen.generate_effect_image(
             settings, body.prompt, (src.name, await asyncio.to_thread(src.read_bytes)),
             comfy_base_url=base_url, seed=body.seed, variant=body.workflow,
-        )
+        ))
     except RuntimeError as e:
         raise HTTPException(500, str(e))
     name = await image_gen.save_png(assets, data)

@@ -1,5 +1,7 @@
+import asyncio
 import json
 
+import httpx
 import pytest
 
 import comfy
@@ -353,3 +355,45 @@ def test_image_prompts_can_be_overridden_by_settings():
     assert image_gen.focus_messages({"beat": "b"}, [], custom)[0]["content"] == "中心の指示"
     assert image_gen.place_prompt_messages({"name": "P"}, settings={})[0]["content"] == image_gen.PLACE_PROMPT_SYSTEM
     assert set(image_gen.default_prompts()) == set(image_gen.PROMPT_SETTING_KEYS) == {"character", "place", "scene_focus", "scene"}
+
+
+def _fake_comfy(monkeypatch, log):
+    """描き終わらない ComfyUI。受けた要求を log に積む。"""
+    def handle(request):
+        log.append((request.url.path, json.loads(request.content) if request.content else None))
+        return httpx.Response(200, json={"prompt_id": "p1"} if request.url.path == "/prompt" else {})
+
+    monkeypatch.setattr(comfy.managed_process, "http_client",
+                        lambda **kw: httpx.AsyncClient(transport=httpx.MockTransport(handle)))
+
+
+STOPPED = [("/queue", {"delete": ["p1"]}), ("/interrupt", {"prompt_id": "p1"})]
+
+
+@pytest.mark.parametrize("cancels", [1, 5])
+def test_cancelling_a_generation_interrupts_comfyui(monkeypatch, cancels):
+    """取り消したら、その生成だけを止める要求が届く。SSE の切断のように、後始末の間も取り消しが続いても届く。"""
+    log = []
+    _fake_comfy(monkeypatch, log)
+
+    async def go():
+        task = asyncio.create_task(comfy.run_workflow("http://x", {}))
+        while not log:
+            await asyncio.sleep(0)
+        for _ in range(cancels):
+            task.cancel()
+            await asyncio.sleep(0)
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        await asyncio.gather(*comfy._interrupts)
+
+    asyncio.run(go())
+    assert log[-2:] == STOPPED
+
+
+def test_timeout_interrupts_comfyui(monkeypatch):
+    log = []
+    _fake_comfy(monkeypatch, log)
+    with pytest.raises(RuntimeError, match="タイムアウト"):
+        asyncio.run(comfy.run_workflow("http://x", {}, timeout=-1))
+    assert log[-2:] == STOPPED

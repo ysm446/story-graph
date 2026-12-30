@@ -221,3 +221,42 @@ def test_image_generation_records_the_workflow_it_used(store, client, monkeypatc
             assert response.json()["workflow"] == "krea2"
 
     asyncio.run(check())
+
+
+def test_until_disconnect_cancels_the_work_when_the_client_leaves():
+    import app as api
+
+    class Client:
+        gone = False
+
+        async def is_disconnected(self):
+            return self.gone
+
+    async def check():
+        client, state = Client(), []
+
+        async def work():
+            state.append("start")
+            client.gone = True
+            try:
+                await asyncio.sleep(30)
+            except asyncio.CancelledError:
+                state.append("cancelled")
+                raise
+
+        with pytest.raises(api.HTTPException) as e:
+            await api._until_disconnect(client, work())
+        assert e.value.status_code == 499 and state == ["start", "cancelled"]
+
+        async def quick():
+            return 7
+
+        async def broken():
+            raise RuntimeError("x")
+
+        client.gone = False
+        assert await api._until_disconnect(client, quick()) == 7
+        with pytest.raises(RuntimeError):
+            await api._until_disconnect(client, broken())
+
+    asyncio.run(check())

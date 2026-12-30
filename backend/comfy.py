@@ -326,9 +326,32 @@ def _format_error(history: dict[str, Any]) -> str:
     return "; ".join(msgs) or status.get("status_str") or "unknown error"
 
 
+# 送っている途中の中断。参照を持たないと、送り終える前に GC で消えることがある
+_interrupts: set[asyncio.Task] = set()
+
+
+async def _interrupt(base_url: str, prompt_id: str) -> None:
+    """この生成だけを止める。順番待ちなら列から外し、描いている最中なら中断する(ほかの生成は止めない)。"""
+    try:
+        async with managed_process.http_client(timeout=10.0) as client:
+            await client.post(f"{base_url}/queue", json={"delete": [prompt_id]})
+            await client.post(f"{base_url}/interrupt", json={"prompt_id": prompt_id})
+    except (httpx.HTTPError, OSError):
+        pass
+
+
+async def _interrupt_shielded(base_url: str, prompt_id: str) -> None:
+    """取り消しの後始末の中から呼ぶ。SSE の切断では、後始末の await もそのつど取り消されるので、
+    別のタスクで送り切る(ここで待てなくても届く)。"""
+    task = asyncio.create_task(_interrupt(base_url, prompt_id))
+    _interrupts.add(task)
+    task.add_done_callback(_interrupts.discard)
+    await asyncio.shield(task)
+
+
 async def run_workflow(base_url: str, workflow: dict[str, Any], *, timeout: float = 900.0) -> bytes:
     """ワークフローをキューに入れ、最初の出力画像のバイト列を返す。
-    キャンセル(asyncio.CancelledError)時は `/interrupt` を送って GPU を解放する。"""
+    キャンセル(asyncio.CancelledError)と時間切れでは生成を中断して GPU を解放する。"""
     async with managed_process.http_client(timeout=30.0) as client:
         res = await client.post(f"{base_url}/prompt", json={"prompt": workflow, "client_id": CLIENT_ID})
         if res.status_code != 200:
@@ -352,6 +375,7 @@ async def run_workflow(base_url: str, workflow: dict[str, Any], *, timeout: floa
         try:
             while True:
                 if asyncio.get_event_loop().time() > deadline:
+                    await _interrupt_shielded(base_url, prompt_id)
                     raise RuntimeError("画像生成がタイムアウトしました")
                 await asyncio.sleep(1.0)
                 h = await client.get(f"{base_url}/history/{prompt_id}")
@@ -378,8 +402,5 @@ async def run_workflow(base_url: str, workflow: dict[str, Any], *, timeout: floa
                 if status.get("completed"):
                     raise RuntimeError("ComfyUI は完了しましたが画像が出力されませんでした")
         except asyncio.CancelledError:
-            try:
-                await client.post(f"{base_url}/interrupt")
-            except (httpx.HTTPError, OSError):
-                pass
+            await _interrupt_shielded(base_url, prompt_id)
             raise
