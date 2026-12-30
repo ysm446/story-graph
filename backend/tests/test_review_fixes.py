@@ -190,3 +190,34 @@ def test_production_stream_rolls_back_uncommitted_changes_on_error(store, monkey
     before_title = store.get_node("a")["title"]
     asyncio.run(run())
     assert store.get_node("a")["title"] == before_title
+
+
+@pytest.mark.parametrize("kind", ["character", "place", "scene"])
+def test_image_generation_records_the_workflow_it_used(store, client, monkeypatch, tmp_path, kind):
+    """組を選んでいない(workflow: null)ときは設定の既定の組で描く。記録も同じ組にする。"""
+    import app as api
+
+    async def ready(settings):
+        return "http://127.0.0.1:1"
+
+    async def fake_run(base_url, workflow, **kwargs):
+        return b"png"
+
+    monkeypatch.setattr(api.comfy_mgr, "ensure_running", ready)
+    monkeypatch.setattr(api.comfy, "run_workflow", fake_run)
+    monkeypatch.setattr(api, "_assets_dir", lambda: str(tmp_path))
+    monkeypatch.setattr(store, "get_settings", lambda: {"comfy_workflow": "krea2"})
+    if kind == "character":
+        url, item = "/characters/{}/ref_image/generate", store.create_character({"name": "綾"})
+    elif kind == "place":
+        url, item = "/places/{}/image/generate", store.create_place({"name": "港"})
+    else:
+        url, item = "/nodes/{}/image/generate", {"id": "a"}
+
+    async def check():
+        async with client as c:
+            response = await c.post(url.format(item["id"]), json={"prompt": "x", "workflow": None})
+            assert response.status_code == 200, response.text
+            assert response.json()["workflow"] == "krea2"
+
+    asyncio.run(check())

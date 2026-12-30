@@ -2073,7 +2073,7 @@ async def character_ref_image_generate(char_id: str, body: RefImageGenerateIn) -
         raise HTTPException(500, str(e))
     name = await image_gen.save_png(assets, data)
     instructions = (body.instructions or "").strip() or None
-    workflow = comfy.get_variant(body.workflow)["id"]
+    workflow = image_gen.resolve_variant(settings, body.workflow)["id"]
     store.update_character(
         char_id,
         {
@@ -2115,7 +2115,7 @@ async def place_image_generate(place_id: str, body: RefImageGenerateIn) -> dict[
         raise HTTPException(500, str(e))
     name = await image_gen.save_png(assets, data)
     instructions = (body.instructions or "").strip() or None
-    workflow = comfy.get_variant(body.workflow)["id"]
+    workflow = image_gen.resolve_variant(settings, body.workflow)["id"]
     store.update_place(
         place_id,
         {"image_prompt": body.prompt, "image_instructions": instructions, "image_seed": seed, "image_workflow": workflow},
@@ -2218,7 +2218,7 @@ async def node_image_generate(node_id: str, body: SceneImageGenerateIn) -> dict[
         raise HTTPException(500, str(e))
     name = await image_gen.save_png(assets, data)
     instructions = (body.instructions or "").strip() or None
-    workflow = comfy.get_variant(body.workflow)["id"]
+    workflow = image_gen.resolve_variant(settings, body.workflow)["id"]
     store.set_node_image_gen(
         node_id, prompt=body.prompt, instructions=instructions, seed=seed, ref_chars=body.char_ids, workflow=workflow
     )
