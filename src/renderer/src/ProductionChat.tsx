@@ -343,14 +343,14 @@ export default function ProductionChat({ beforeExecute, onChanged, onFollowTarge
   const selectedScene = selection.length === 1 && selection[0].kind === null ? nodes.find((node) => node.id === selection[0].id) : undefined
   const [commonChars, setCommonChars] = useState(0)
   useEffect(() => {
-    if (!selectedScene?.id) return
+    if (!active || !selectedScene?.id) return // 隠れている間はシーンを選ぶたびに読まない(表に出たときに読む)
     let alive = true
     api.getSettings().then((settings) => {
       const chars = Number(settings.reader_target_chars)
       if (alive) setCommonChars(Number.isFinite(chars) && chars > 0 ? Math.round(chars) : 0)
     }).catch(() => { /* 読めなければ字数を添えない(今の本文の 1.5 倍までの目安になる) */ })
     return () => { alive = false }
-  }, [selectedScene?.id])
+  }, [active, selectedScene?.id])
   const sceneChars = selectedScene ? (selectedScene.target_chars || commonChars) : 0
   const suggestions = productionSuggestions(messages, selection, chapter, dynamicState === 'none' || dynamicState === 'unavailable', sceneChars)
   const [suggestTick, setSuggestTick] = useState(0)

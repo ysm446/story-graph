@@ -468,6 +468,7 @@ export default function ChatDrawer({
    *  送信・履歴読み込み・ターン削除の各所からの明示的な呼び出しに任せる。 */
   useEffect(() => {
     if (!open || chatId) return
+    usageSeqRef.current++ // 前の会話・アンカーについての応答が、待っている間に届いても使わない
     const timer = window.setTimeout(() => void refreshUsage(null, liveAnchor), USAGE_DEBOUNCE_MS)
     return () => window.clearTimeout(timer)
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -509,7 +510,7 @@ export default function ChatDrawer({
     const anchor = anchorCandidateId ?? canonTailId
     clearSuggestions() // 新しいアンカーの候補を取り直す
     void refreshSuggestions(null, anchor)
-    void refreshUsage(null, anchor)
+    // 使用量は、会話・アンカーが変わったことで上の(選択に追従する)effect が取り直す
   }
 
   // 相談 ⇄ キャラ ⇄ 会話室の切替。会話の前提(システムプロンプト)が変わるので新規チャット扱い。
@@ -530,7 +531,7 @@ export default function ChatDrawer({
     // まだ会話が始まっていなければ空に戻して選択に追従させる
     const carried = chatId ? anchorNode : null
     setAnchorNode(carried)
-    void refreshUsage(null, carried ?? anchorCandidateId ?? canonTailId, nextCharId, nextRoom ? participants : null)
+    // 使用量は、相手が変わったことで上の(選択に追従する)effect が取り直す
   }
 
   // 会話室の参加者の出し入れ(会話が始まる前だけ)
