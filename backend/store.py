@@ -2263,7 +2263,8 @@ class Store:
                         warning = "章の外へ、出口を通らずに繋がっているシーンがあります"
                         break
             on_canon = bool(route) and all(n in order for n in route)
-            rest = [n for n in ordered if n not in set(route)]
+            on_route = set(route)
+            rest = [n for n in ordered if n not in on_route]
             node_ids = route + rest
             result.append(
                 {
