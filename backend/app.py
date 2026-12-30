@@ -176,7 +176,8 @@ async def _gc_audio_now() -> int:
     """いま読むと使う音声以外を assets/audio から消す。声の設定が壊れているときは何も消さない
     (「使う音声」が割り出せないのに消すと、全部消えてしまうため)。"""
     audio = store.audio_dir()
-    if audio is None:
+    # 音声が 1 つも無ければ消すものも無い(「使う音声」を割り出すのは、清書が多いと数百 ms かかる)
+    if audio is None or not any(Path(audio).glob("*")):
         return 0
     try:
         keep = voice.expected_audio(store, store.get_settings())

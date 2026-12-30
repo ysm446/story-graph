@@ -11,7 +11,6 @@
 
 from __future__ import annotations
 
-import copy
 import json
 import re
 from pathlib import Path
@@ -116,13 +115,15 @@ def _fill(obj: Any, values: dict[str, Any]) -> Any:
 
 
 def deep_merge(base: dict[str, Any], patch: dict[str, Any]) -> dict[str, Any]:
-    """辞書は再帰的に重ね、それ以外(配列を含む)は patch で置き換える。base は変更しない。"""
-    out = copy.deepcopy(base)
+    """辞書は再帰的に重ね、それ以外(配列を含む)は patch で置き換える。base も patch も変更しない。
+    重ねた段だけを新しい辞書にし、ほかの値は元のものを指す(1 行ごとに何度も呼ぶので全体は複製しない)。
+    返した値の中の辞書・配列は書き換えないこと。"""
+    out = dict(base)
     for k, v in patch.items():
         if isinstance(v, dict) and isinstance(out.get(k), dict):
             out[k] = deep_merge(out[k], v)
         else:
-            out[k] = copy.deepcopy(v)
+            out[k] = v
     return out
 
 
