@@ -1250,3 +1250,60 @@ def test_update_character_marks_renders_stale(store):
     assert store.latest_render(n1["id"], preset["id"], None)["stale"] == 1
     assert store.latest_render(n2["id"], preset["id"], None)["stale"] == 0
     assert r1["id"] != r2["id"]
+
+
+def _two_chapters_with_branch(store):
+    """一章(n1 → n2、n1 から分岐 b)→ 二章(n3)。全シーンに最新の清書があり、一章はまとめ済み。"""
+    def add(beat, parent=None, draft=False):
+        events = [{"type": "fact_set", "payload": {"scope": "char", "char": "aya", "key": "location", "value": beat}}]
+        return store.append_node(
+            {"title": beat, "beat": beat, "cast": ["aya"]}, events, parent_id=parent, force_draft=draft)["id"]
+
+    ids = {b: add(b) for b in ("n1", "n2", "n3")}
+    first = store.create_group("一章", [ids["n1"], ids["n2"]])
+    store.create_group("二章", [ids["n3"]])
+    ids["b"] = add("b", parent=ids["n1"], draft=True)
+    store.save_group_digest(first["id"], [
+        {"type": "memory_compress", "payload": {"char": "aya", "summary": "要約", "replaces": []}}])
+    for node_id in ids.values():
+        store.save_render(node_id, "default-third", None, "散文")
+    return ids, first
+
+
+@pytest.mark.parametrize("how", ["route", "canon", "attach"])
+def test_switching_the_chapter_route_marks_later_renders_and_digest_stale(store, how):
+    """章の読む道を変える 3 つの操作は、どれも後ろの章の清書と、その章のまとめを「要更新」にする。"""
+    ids, first = _two_chapters_with_branch(store)
+    if how == "route":
+        store.set_group_route(first["id"], ids["b"])
+    elif how == "canon":
+        store.make_canon(ids["b"])
+    else:
+        store.attach_node(ids["b"], first["out_id"], replace_parent=True)
+    assert store.state_before(ids["n3"])["chars"]["aya"]["facts"]["location"] == "b"
+    assert store.latest_render(ids["n3"], "default-third", None)["stale"]
+    assert not store.latest_render(ids["n1"], "default-third", None)["stale"]
+    assert store.get_group(first["id"])["digest_stale"]
+
+
+def test_choosing_the_current_route_again_keeps_renders(store):
+    ids, _ = _two_chapters_with_branch(store)
+    store.make_canon(ids["n2"])
+    assert not store.latest_render(ids["n3"], "default-third", None)["stale"]
+
+
+@pytest.mark.parametrize("how", ["attach", "detach"])
+def test_rewiring_inside_a_chapter_marks_its_digest_stale(store, how):
+    ids, first = _two_chapters_with_branch(store)
+    if how == "attach":
+        store.attach_node(ids["b"], ids["n2"], replace_parent=True)
+    else:
+        store.detach_node(ids["n2"])
+    assert store.get_group(first["id"])["digest_stale"]
+
+
+def test_rewiring_a_whole_chapter_keeps_its_digest(store):
+    """章ごと(入口)を動かしても、章の中の材料は変わらない。"""
+    _, first = _two_chapters_with_branch(store)
+    store.detach_node(first["in_id"])
+    assert not store.get_group(first["id"])["digest_stale"]

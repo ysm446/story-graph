@@ -847,6 +847,7 @@ class Store:
         if cur.rowcount == 0:
             return False  # 既に根
         self.mark_dirty_downstream(node_id, commit=False)
+        self._mark_route_digest_stale(node_id)
         # アクティブな結末ごと切り離した場合は、はじまり側の結末へ切り替える
         self._ensure_active_ending_rooted()
         self._resync_canon()
@@ -901,6 +902,7 @@ class Store:
         # 章のシーンに繋いだ未分類の枝は、その章に取り込む(境界の担保)
         self._adopt_into_group(parent_id, child_id)
         self.mark_dirty_downstream(child_id, commit=False)
+        self._mark_route_digest_stale(child_id)
         self._resync_memory_orders(commit=False)
         if self._node_kind(child_id) == "chapter_out":
             # 章の出口に繋ぎ替えた = その章の読む道を選んだ、ということ。
@@ -1102,6 +1104,9 @@ class Store:
             "INSERT INTO edges(id, from_node, to_node, is_canon) VALUES(?,?,?,1)",
             (_new_id(), current, out["id"]),
         )
+        # 線の繋ぎ替え(attach_node)と同じく、後ろの章の清書と章のまとめを「要更新」にする
+        self.mark_dirty_downstream(out["id"], commit=False)
+        self._mark_group_digest_stale(row["group_id"])
 
     def _insert_ending(self, parent_id: str, title: str) -> str:
         """parent_id の子として結末ノードを作る(アクティブ化は呼び出し側)。"""
@@ -2605,6 +2610,12 @@ class Store:
         row = self.conn.execute("SELECT group_id FROM nodes WHERE id = ?", (node_id,)).fetchone()
         if row and row["group_id"]:
             self._mark_group_digest_stale(row["group_id"])
+
+    def _mark_route_digest_stale(self, node_id: str) -> None:
+        """node_id へ入る線を動かしたとき、章の読む道が変わりうるならまとめに「要更新」を立てる。
+        入口へ入る線は章ごとの移動で、章の中の材料は変わらないので立てない。commit は呼び出し側。"""
+        if self._node_kind(node_id) != "chapter_in":
+            self._mark_digest_stale(node_id)
 
     def _mark_group_digest_stale(self, group_id: str) -> None:
         """章 ID 指定版(メンバーの出入り・ルート差し替え用)。commit は呼び出し側。"""
