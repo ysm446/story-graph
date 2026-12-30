@@ -246,3 +246,23 @@ def test_newest_build_wins_regardless_of_dir_name(tmp_path, monkeypatch):
     monkeypatch.setattr(inst, "RUNTIME_DIR", runtime)
     monkeypatch.setattr(inst, "LEGACY_BIN_DIR", tmp_path / "nonexistent")
     assert inst.resolve_server_path() == str(newest / "llama-server.exe")
+
+
+def test_swap_into_place_keeps_the_old_install_when_the_new_one_cannot_be_placed(tmp_path, monkeypatch):
+    dest = tmp_path / "comfyui"
+    dest.mkdir()
+    (dest / "main.py").write_text("old")
+    staging = tmp_path / ".installing-x"
+    staging.mkdir()
+    rename = type(dest).rename
+
+    def locked(self, target):
+        if self == staging:
+            raise PermissionError(5, "アクセスが拒否されました")
+        return rename(self, target)
+
+    monkeypatch.setattr(type(dest), "rename", locked)
+    with pytest.raises(RuntimeError, match="配置できませんでした"):
+        installer_common.swap_into_place(staging, dest, "使用中")
+    assert (dest / "main.py").read_text() == "old"
+    assert sorted(p.name for p in tmp_path.iterdir()) == [".installing-x", "comfyui"]

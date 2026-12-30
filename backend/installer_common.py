@@ -48,12 +48,28 @@ def swap_into_place(staging: Path, dest_dir: Path, busy_hint: str) -> None:
 
     既存の dest_dir は先に rename で退かす。使用中なら rename の時点で失敗し、既存の
     インストールは無傷のまま残る。busy_hint は失敗の理由の推測(「ComfyUI が起動中」など)。
+    消すのは新しい方を置けてから。置けなければ(展開した直後のファイルをウイルス対策が掴んでいるなど)
+    退かした方を戻す。先に消すと、どちらも無くなる。
     """
+    previous: Path | None = None
     if dest_dir.exists():
-        remove_by_rename(
-            dest_dir, f"既存のインストール先を置き換えられませんでした({busy_hint}の可能性があります): {dest_dir}"
-        )
-    staging.rename(dest_dir)
+        previous = dest_dir.parent / f".removing-{uuid.uuid4().hex}"
+        try:
+            dest_dir.rename(previous)
+        except OSError as e:
+            raise RuntimeError(
+                f"既存のインストール先を置き換えられませんでした({busy_hint}の可能性があります): {dest_dir}: {e}"
+            ) from e
+    try:
+        staging.rename(dest_dir)
+    except OSError as e:
+        kept = ""
+        if previous is not None:
+            previous.rename(dest_dir)
+            kept = "(前のインストールはそのままです)"
+        raise RuntimeError(f"新しいファイルを配置できませんでした{kept}: {e}") from e
+    if previous is not None:
+        shutil.rmtree(previous, ignore_errors=True)
 
 
 async def fetch_github_releases(api: str, build: Callable[[dict[str, Any]], dict[str, Any] | None], *,
