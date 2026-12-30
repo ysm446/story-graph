@@ -86,6 +86,11 @@ def snapshot_dir(cache: Path, repo: str, rev: str) -> Path:
     return repo_dir(cache, repo) / "snapshots" / rev
 
 
+def _fetching_mark(cache: Path, repo: str, rev: str) -> Path:
+    """取得の途中の印。取得を始めるときに置き、最後まで取れたら消す。"""
+    return cache / f".story-graph-fetching-{repo.replace('/', '--')}-{rev}"
+
+
 def _patterns(model: dict[str, Any]) -> list[str]:
     return [str(p) for p in model.get("files") or ["*"]]
 
@@ -95,9 +100,10 @@ def _matches(path: str, patterns: list[str]) -> bool:
 
 
 def is_cached(model: dict[str, Any], rev: str, cache: Path) -> bool:
-    """その版の使うファイルが手元にそろっているか(パターンごとに 1 つ以上ある)。"""
+    """その版の使うファイルが手元にそろっているか(パターンごとに 1 つ以上ある)。
+    取得が途中で切れた版は、ワイルドカードの一部だけが置かれていてもそろっているように見えるので、印で見分ける。"""
     snap = snapshot_dir(cache, model["repo"], rev)
-    if not snap.is_dir():
+    if not snap.is_dir() or _fetching_mark(cache, model["repo"], rev).exists():
         return False
     for pattern in _patterns(model):
         if any(ch in pattern for ch in "*?["):
@@ -280,13 +286,15 @@ async def update(
     cache = hub_cache_dir(models_dir)
     started = time.time()
     if not is_cached(model, target, cache):
+        cache.mkdir(parents=True, exist_ok=True)
+        mark = _fetching_mark(cache, repo, target)
+        mark.touch()
         placed = await asyncio.to_thread(_seed_unchanged, model, cache, current, target, changed)
         if placed:
             yield {"phase": "step", "label": f"変わっていないファイル {placed} 個を前の版から置きました"}
         yield {"phase": "step", "label": f"{repo} を取得しています…"}
         cmd = [sys.executable, str(FETCH_SCRIPT), repo, target, str(cache), json.dumps(_patterns(model))]
         log_path = cache / f".story-graph-fetch-{repo.replace('/', '--')}.log"
-        cache.mkdir(parents=True, exist_ok=True)
         with open(log_path, "wb") as log_file:
             proc = subprocess.Popen(
                 cmd, stdout=log_file, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
@@ -303,6 +311,7 @@ async def update(
         if proc.returncode != 0:
             tail = log_path.read_text(encoding="utf-8", errors="replace").strip().splitlines()[-5:]
             raise RuntimeError(f"{repo} の取得に失敗しました。版は切り替えていません。\n" + "\n".join(tail))
+        mark.unlink(missing_ok=True)
         if not is_cached(model, target, cache):
             raise RuntimeError(f"{repo} を取得しましたが、使うファイルがそろっていません。版は切り替えていません")
     yield {"phase": "switch", "settings": {REV_PREFIX + repo: target, PREV_PREFIX + repo: current}}

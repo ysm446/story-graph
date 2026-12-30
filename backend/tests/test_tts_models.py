@@ -216,6 +216,32 @@ def test_update_failure_does_not_switch(tmp_path, monkeypatch):
     assert "switch" not in [e["phase"] for e in events]
 
 
+def test_update_after_partial_fetch_fetches_again(tmp_path, monkeypatch):
+    """取得が途中で切れると、ワイルドカードの一部だけが置かれていてもそろっているように見える。
+    次の「更新」で取得を飛ばして、欠けた版へ切り替えない。"""
+    engine = _engine()
+    _snapshot(tmp_path, MODEL, OLD, {"model.safetensors": "w1", "tokenizer/a.json": "a1", "tokenizer/b.json": "b1"})
+    changed = ["model.safetensors", "tokenizer/b.json"]
+    write = """
+        import sys
+        from pathlib import Path
+        repo, rev, cache = sys.argv[1], sys.argv[2], Path(sys.argv[3])
+        snap = cache / ("models--" + repo.replace("/", "--")) / "snapshots" / rev
+        (snap / "model.safetensors").write_text("w2")
+    """
+    _fake_fetch(tmp_path, monkeypatch, write + "    sys.exit(3)\n")  # tokenizer/b.json の手前で切れた
+    with pytest.raises(RuntimeError, match="版は切り替えていません"):
+        _run(tts_models.update(engine, MODEL, NEW, changed, {}, str(tmp_path)))
+    cache = tts_models.hub_cache_dir(str(tmp_path))
+    assert not tts_models.is_cached(engine["models"][0], NEW, cache)
+
+    _fake_fetch(tmp_path, monkeypatch, write + "    (snap / 'tokenizer' / 'b.json').write_text('b2')\n")
+    events = _run(tts_models.update(engine, MODEL, NEW, changed, {}, str(tmp_path)))
+    assert events[-1]["phase"] == "done"
+    assert (tts_models.snapshot_dir(cache, MODEL, NEW) / "tokenizer" / "b.json").read_text() == "b2"
+    assert tts_models.is_cached(engine["models"][0], NEW, cache)
+
+
 # ---- 起動口 -------------------------------------------------------------------
 
 def _load_launcher(monkeypatch, pins: str):
