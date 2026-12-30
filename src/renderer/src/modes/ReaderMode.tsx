@@ -98,9 +98,10 @@ function ReaderMode({
       const index = Math.max(0, Math.min(target, pages.length - 1))
       setPageIndex(index)
       const chunk = pages[index]
-      if (reading && chunk) seekToOffset(chunk.sceneIndex, chunk.chapter || chunk.text === null ? 0 : (chunk.start ?? 0))
+      const scene = chunk && scenes[chunk.sceneIndex]
+      if (reading && scene) seekToOffset(scene, chunk.chapter || chunk.text === null ? 0 : (chunk.start ?? 0))
     },
-    [pages, reading, seekToOffset]
+    [pages, scenes, reading, seekToOffset]
   )
   const pageIndexRef = useRef(0)
   useEffect(() => {
@@ -533,7 +534,9 @@ function ReaderMode({
   // 読み上げの追従。ページモードは読んでいる行のあるページへ送り、縦読み・挿絵分割は強調が画面から
   // 外れたときだけスクロールする(読んでいる途中で勝手に動かしすぎない)。行の位置が分からなければシーンの頭へ
   const readingNodeId = readAloud.state.nodeId
-  const readingSpanStart = readAloud.state.span?.[0] ?? null
+  // 行の位置は読んでいる清書の中のもの。画面が別の清書(途中で文体を変えたなど)なら当てはめない
+  const readingShown = scenes.some((s) => s.render?.id === readAloud.state.renderId)
+  const readingSpanStart = readingShown ? (readAloud.state.span?.[0] ?? null) : null
   useEffect(() => {
     if (!readingNodeId) return
     const index = scenes.findIndex((s) => s.node.id === readingNodeId)
@@ -644,7 +647,7 @@ function ReaderMode({
 
   // 読み上げ中の行を本文の中で強調する。offset = text が清書の本文の何文字目から始まるか(ページモードの分割)
   const withReadingMark = (scene: SceneEntry, text: string, offset: number): React.ReactNode => {
-    const span = readAloud.state.nodeId === scene.node.id ? readAloud.state.span : null
+    const span = scene.render && readAloud.state.renderId === scene.render.id ? readAloud.state.span : null
     if (!span) return text
     const start = Math.max(0, span[0] - offset)
     const end = Math.min(text.length, span[1] - offset)

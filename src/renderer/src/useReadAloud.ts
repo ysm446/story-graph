@@ -10,6 +10,8 @@ const PREFETCH_AHEAD = 2
 export interface ReadAloudState {
   /** 読み上げ中のシーン(null = 止まっている) */
   nodeId: string | null
+  /** 読んでいる清書。読み上げ中に文体・範囲を変えたり清書し直したりすると、画面の清書とは別のものになる */
+  renderId: string | null
   title: string
   lineIndex: number
   lineCount: number
@@ -23,6 +25,7 @@ export interface ReadAloudState {
 
 const IDLE: ReadAloudState = {
   nodeId: null,
+  renderId: null,
   title: '',
   lineIndex: 0,
   lineCount: 0,
@@ -83,8 +86,9 @@ export function useReadAloud(onSceneStart?: (nodeId: string) => void): {
   next: () => void
   /** 前の行へ(シーンの頭なら前のシーンの最後の行) */
   prev: () => void
-  /** sceneIndex のシーンの、清書の本文 offset 文字目から読み直す(読み上げ中だけ。ページをめくったとき) */
-  seekToOffset: (sceneIndex: number, offset: number) => void
+  /** そのシーンの、清書の本文 offset 文字目から読み直す(読み上げ中だけ。ページをめくったとき)。
+   *  読み始めたときの一覧に無いシーン・清書(途中で範囲・文体を変えた)なら何もしない */
+  seekToOffset: (scene: SceneEntry, offset: number) => void
 } {
   const [state, setState] = useState<ReadAloudState>(IDLE)
   const abortRef = useRef<AbortController | null>(null)
@@ -93,6 +97,7 @@ export function useReadAloud(onSceneStart?: (nodeId: string) => void): {
   const cursorRef = useRef<Cursor>({ scene: 0, line: 0 })
   const seekRef = useRef<Cursor | null>(null)
   const lineAbortRef = useRef<AbortController | null>(null)
+  const scenesRef = useRef<SceneEntry[]>([])
   const onSceneStartRef = useRef(onSceneStart)
   useEffect(() => {
     onSceneStartRef.current = onSceneStart
@@ -132,8 +137,9 @@ export function useReadAloud(onSceneStart?: (nodeId: string) => void): {
   }, [seek])
 
   const seekToOffset = useCallback(
-    (sceneIndex: number, offset: number): void => {
-      seek({ scene: sceneIndex, line: 0, offset })
+    (target: SceneEntry, offset: number): void => {
+      const scene = scenesRef.current.findIndex((s) => s.node.id === target.node.id && s.render?.id === target.render?.id)
+      if (scene >= 0) seek({ scene, line: 0, offset })
     },
     [seek]
   )
@@ -148,6 +154,7 @@ export function useReadAloud(onSceneStart?: (nodeId: string) => void): {
     abortRef.current = controller
     gateRef.current = gate
     seekRef.current = null
+    scenesRef.current = scenes
     const { signal } = controller
     // シーンごとの台本と、行ごとの合成(先読み)の覚え
     const scripts = new Map<number, Promise<VoiceLine[]>>()
@@ -217,6 +224,7 @@ export function useReadAloud(onSceneStart?: (nodeId: string) => void): {
         setState((s) => ({
           ...s,
           nodeId: scene.node.id,
+          renderId: scene.render?.id ?? null,
           title: scene.node.title || '(無題)',
           lineIndex: li,
           lineCount: lines.length,
@@ -261,6 +269,7 @@ export function useReadAloud(onSceneStart?: (nodeId: string) => void): {
     setState({
       ...IDLE,
       nodeId: scenes[fromIndex]?.node.id ?? null,
+      renderId: scenes[fromIndex]?.render?.id ?? null,
       title: scenes[fromIndex]?.node.title || '(無題)',
       phase: 'synth'
     })
