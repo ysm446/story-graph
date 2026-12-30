@@ -13,7 +13,7 @@ import { useFileDrop } from '../useFileDrop'
 /** 新しい場所の色。色の欄の「既定の色に戻す」もこの色にする */
 export const DEFAULT_PLACE_COLOR = '#5a8fa7'
 
-const EDITABLE_FIELDS = ['name', 'color', 'description', 'atmosphere', 'reading'] as const
+type EditableField = 'name' | 'color' | 'description' | 'atmosphere' | 'reading'
 
 const FIELD_DEFS: Array<{ key: 'description' | 'atmosphere'; label: string; short: string; rows: number }> = [
   { key: 'description', label: '説明(地形・規模・成り立ち)', short: '説明', rows: 5 },
@@ -22,7 +22,7 @@ const FIELD_DEFS: Array<{ key: 'description' | 'atmosphere'; label: string; shor
 
 /** 編集の単位(キャラクターと同じ考え方)。名前・読み・色はまとめて編集する */
 type EditGroup = 'identity' | 'description' | 'atmosphere'
-const GROUP_FIELDS: Record<EditGroup, ReadonlyArray<(typeof EDITABLE_FIELDS)[number]>> = {
+const GROUP_FIELDS: Record<EditGroup, ReadonlyArray<EditableField>> = {
   identity: ['name', 'reading', 'color'],
   description: ['description'],
   atmosphere: ['atmosphere']
@@ -76,12 +76,12 @@ export default function PlaceEditor({
     setGenerateOpen(false)
   }, [place.id])
 
-  const dirty = EDITABLE_FIELDS.some(
-    (key) => (draft[key] ?? '') !== (place[key] ?? '')
-  )
-
   const groupDirty = (group: EditGroup): boolean =>
     GROUP_FIELDS[group].some((key) => (draft[key] ?? '') !== (place[key] ?? ''))
+
+  // 編集中の項目だけを見る。開いていない項目の下書きは選択時点のコピーなので、
+  // 制作チャットなどが保存すると保存値とずれるが、書きかけではない
+  const dirty = [...editing].some(groupDirty)
 
   const closeEdit = (group: EditGroup): void => {
     setEditing((current) => {

@@ -22,7 +22,7 @@ import { useFileDrop } from '../useFileDrop'
 /** 新しいキャラの色。色の欄の「既定の色に戻す」もこの色にする */
 export const DEFAULT_CHAR_COLOR = '#7c5af7'
 
-const EDITABLE_FIELDS = ['name', 'color', 'profile', 'appearance', 'voice', 'reading'] as const
+type EditableField = 'name' | 'color' | 'profile' | 'appearance' | 'voice' | 'reading'
 
 const FIELD_DEFS: Array<{ key: 'profile' | 'appearance' | 'voice'; label: string; short: string; rows: number }> = [
   { key: 'profile', label: 'プロフィール(性格の基調・背景)', short: 'プロフィール', rows: 5 },
@@ -32,7 +32,7 @@ const FIELD_DEFS: Array<{ key: 'profile' | 'appearance' | 'voice'; label: string
 
 /** 編集の単位。名前・読み・色は「誰か」を決めるひとまとまりなので一緒に編集する。 */
 type EditGroup = 'identity' | 'profile' | 'appearance' | 'voice'
-const GROUP_FIELDS: Record<EditGroup, ReadonlyArray<(typeof EDITABLE_FIELDS)[number]>> = {
+const GROUP_FIELDS: Record<EditGroup, ReadonlyArray<EditableField>> = {
   identity: ['name', 'reading', 'color'],
   profile: ['profile'],
   appearance: ['appearance'],
@@ -215,9 +215,10 @@ export default function CharacterEditor({
     />
   )
 
-  // 下書きが保存値と異なるか(シーンエディタと同じ判定方式)。画像は
+  // 編集中の項目の下書きが保存値と異なるか。開いていない項目の下書きは選択時点のコピーなので、
+  // 制作チャットなどが保存すると保存値とずれるが、書きかけではない。画像は
   // 切り抜き確定時にその場で保存されるので、ここでは判定に含めない
-  const dirty = EDITABLE_FIELDS.some((key) => (draft[key] ?? '') !== (character[key] ?? ''))
+  const dirty = [...editing].some(groupDirty)
 
   useEffect(() => {
     onDirty?.(dirty || saving || cropTarget !== null)
