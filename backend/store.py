@@ -3124,15 +3124,18 @@ class Store:
                 e = dict(r)
                 e["payload"] = json.loads(e["payload"])
                 events_by_node.setdefault(e["node_id"], []).append(e)
-            # created_at 降順で走査し、ノードごとに最初の行 = 最新だけ採る
+            # ノードごとに最新の行だけ読む(履歴の行まで読むと、使わない本文とプロンプトの分だけ遅い)
             for r in self.conn.execute(
-                f"""SELECT * FROM renders
-                    WHERE node_id IN ({marks}) AND preset_id = ? AND pov_char IS ?
-                    ORDER BY created_at DESC""",
+                f"""SELECT * FROM renders WHERE rowid IN (
+                      SELECT rid FROM (
+                        SELECT rowid AS rid, ROW_NUMBER() OVER (
+                          PARTITION BY node_id ORDER BY created_at DESC, rowid DESC
+                        ) AS rn FROM renders
+                        WHERE node_id IN ({marks}) AND preset_id = ? AND pov_char IS ?
+                      ) WHERE rn = 1)""",
                 [*chunk, preset_id, pov_char],
             ):
-                if r["node_id"] not in renders_by_node:
-                    renders_by_node[r["node_id"]] = self._render_row(r)  # type: ignore[assignment]
+                renders_by_node[r["node_id"]] = self._render_row(r)  # type: ignore[assignment]
         result = []
         for nid in node_ids:
             node = nodes_by_id.get(nid)

@@ -207,6 +207,19 @@ def test_no_length_instruction_by_default(store, monkeypatch):
     assert captured[0][1]["max_tokens"] == rendering.DEFAULT_MAX_TOKENS
 
 
+def test_list_renders_returns_the_latest_of_each_scene(store):
+    """履歴・別のスタイル・別の視点があっても、1 シーンずつ引く latest_render と同じ行を返す。"""
+    a, b = store.list_presets()[:2]
+    path = store.canon_path()
+    for n in range(3):
+        for node_id in path[:-1]:  # 最後のシーンは未清書
+            for preset, pov in ((a["id"], None), (a["id"], "aya"), (b["id"], None)):
+                store.save_render(node_id, preset, pov, f"{node_id}{preset}{pov}{n}")
+    for preset, pov in ((a["id"], None), (a["id"], "aya"), (b["id"], None), (b["id"], "aya")):
+        got = [e["render"] for e in store.list_renders(preset, pov)]
+        assert got == [store.latest_render(node_id, preset, pov) for node_id in path]
+
+
 def test_list_renders_scoped_to_group(store):
     """鑑賞モードのスコープ: group_id を渡すとその章のシーンだけを鎖の順に返す。
 
