@@ -517,6 +517,8 @@ async def _generate_beat_impl(
             if attempt < MAX_RETRIES:
                 yield _sse({"stage": "retry", "errors": [str(e)]})
                 continue
+            if result is not None:
+                break  # 前の試行で読めた結果がある。検証の警告(errors)を付けて使う
             yield _sse({"error": str(e)})
             return
         yield _sse({"stage": "validating"})

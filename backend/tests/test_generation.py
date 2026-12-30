@@ -191,6 +191,28 @@ def test_generate_beat_retries_on_validation_error(store, monkeypatch):
     assert events[-1]["validation"] == []
 
 
+def test_generate_beat_keeps_earlier_result_when_last_attempt_breaks(store, monkeypatch):
+    """検証の警告が残る結果でも、最後の試行の JSON が壊れただけで捨てない(毎回警告が残る場合と同じ扱い)。"""
+    flawed = _valid_result()
+    flawed["cast"] = ["aya", "nobody"]
+    flawed["events"] = []
+    replies = [flawed, RuntimeError("JSON が途中で切れました"), RuntimeError("JSON が途中で切れました")]
+
+    async def fake_chat_json(messages, **kwargs):
+        reply = replies.pop(0)
+        if isinstance(reply, Exception):
+            raise reply
+        return reply
+
+    monkeypatch.setattr(llm_mod, "chat_json", fake_chat_json)
+    done = collect_sse(generation.generate_beat_stream(store, "http://fake", None))[-1]
+    assert done["done"] and done["validation"] and done["node"]["beat"] == flawed["beat"]
+
+    replies = [RuntimeError("JSON が途中で切れました")] * 3
+    last = collect_sse(generation.generate_beat_stream(store, "http://fake", None))[-1]
+    assert "途中で切れました" in last["error"]
+
+
 def test_generation_system_prompt_is_editable(store):
     default_prompt = generation.generation_system_prompt(store)
     assert default_prompt.startswith("あなたは物語のビート")
