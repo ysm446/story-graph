@@ -212,7 +212,9 @@ export default function SettingsMode(): React.JSX.Element {
   useEffect(() => {
     // 読み込めなかったときは空の画面のまま黙らず、保存の合図と同じ場所に出す
     const report = (what: string) => (e: unknown) => setSaveError(`${what}を読み込めませんでした: ${String(e)}`)
-    void api.getSettings().then(setValues).catch(report('設定'))
+    // 読み辞書は、一度も登録していないと値が無い。無いままだと「まだ読み込めていない」と区別が付かず、
+    // 最初の保存の結果を後から届いた設定として取り込んで、打っている途中の行を消してしまう
+    void api.getSettings().then((s) => setValues({ tts_reading_dict: '[]', ...s })).catch(report('設定'))
     void refreshStatus()
     void loadModels().catch(report('モデル一覧'))
     void api.getGenerationPrompt().then((r) => setGenPromptDefault(r.default)).catch(report('生成プロンプト'))
