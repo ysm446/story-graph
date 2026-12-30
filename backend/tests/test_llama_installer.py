@@ -1,3 +1,6 @@
+import asyncio
+import tempfile
+import threading
 from pathlib import Path
 
 import pytest
@@ -159,6 +162,7 @@ def test_swap_into_place_replaces_existing_install(tmp_path):
 
 
 def test_cleanup_leftovers_removes_hidden_dirs(tmp_path, monkeypatch):
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path / "none"))  # 本物の %TEMP% は見ない
     runtime = tmp_path / "runtime"
     keep = _make_install(runtime, "llama-b100-bin-win-cpu-x64")
     _make_install(runtime, ".removing-deadbeef")
@@ -266,3 +270,62 @@ def test_swap_into_place_keeps_the_old_install_when_the_new_one_cannot_be_placed
         installer_common.swap_into_place(staging, dest, "使用中")
     assert (dest / "main.py").read_text() == "old"
     assert sorted(p.name for p in tmp_path.iterdir()) == [".installing-x", "comfyui"]
+
+
+def test_cleanup_leftovers_also_removes_read_only_files_and_abandoned_archives(tmp_path, monkeypatch):
+    """git の中身のように読み取り専用のファイルも消し、落ちたときのダウンロードも回収する。"""
+    runtime, temp = tmp_path / "runtime", tmp_path / "temp"
+    locked = runtime / ".removing-x" / ".git" / "objects" / "ab"
+    locked.parent.mkdir(parents=True)
+    locked.write_bytes(b"x")
+    locked.chmod(0o444)
+    temp.mkdir()
+    kept = ["story-graph-backup.zip", "story-graph-" + "0" * 32 + ".zip", "other.7z"]
+    for name in [*kept, f"story-graph-{'a' * 32}-server.zip", f"story-graph-{'b' * 32}-comfyui.7z"]:
+        (temp / name).write_bytes(b"x")
+    monkeypatch.setattr(inst, "RUNTIME_DIR", runtime)
+    monkeypatch.setattr(tempfile, "tempdir", str(temp))
+    inst.cleanup_leftovers()
+    assert list(runtime.iterdir()) == []
+    assert sorted(p.name for p in temp.iterdir()) == sorted(kept)
+
+
+def test_cancelled_install_leaves_nothing_behind(tmp_path, monkeypatch):
+    """展開の途中で取り消しても、展開が終わるのを待ってから書庫と展開先を消す。"""
+    monkeypatch.setattr(inst, "RUNTIME_DIR", tmp_path / "runtime")
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    started, release = threading.Event(), threading.Event()
+
+    async def download(client, url, dest, label):
+        dest.write_bytes(b"zip")
+        yield {"phase": "download"}
+
+    def extract(archive, dest):
+        with archive.open("rb"):
+            started.set()
+            release.wait(5)
+            (dest / "llama-server.exe").write_bytes(b"x")
+
+    monkeypatch.setattr(inst, "_download", download)
+    monkeypatch.setattr(inst, "_extract", extract)
+
+    async def main():
+        async def consume():
+            async for _ in inst.install_variant({"asset_name": "llama-b1-bin-win-cpu-x64.zip", "asset_url": "x"}):
+                pass
+
+        task = asyncio.create_task(consume())
+        await asyncio.to_thread(started.wait, 5)
+        for _ in range(3):  # SSE の切断では、後始末の await も重ねて取り消される
+            task.cancel()
+            await asyncio.sleep(0.01)
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        assert list(tmp_path.glob("story-graph-*"))  # 展開が書庫を開いている間は待つ
+        release.set()
+        while installer_common._cleanups:
+            await asyncio.sleep(0.01)
+
+    asyncio.run(main())
+    assert list(tmp_path.glob("story-graph-*")) == []
+    assert list((tmp_path / "runtime").iterdir()) == []

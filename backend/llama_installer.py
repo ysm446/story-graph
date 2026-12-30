@@ -17,7 +17,6 @@ import asyncio
 import functools
 import os
 import re
-import shutil
 import uuid
 import zipfile
 from pathlib import Path
@@ -27,7 +26,9 @@ import httpx
 
 import managed_process
 
-from installer_common import dir_size, fetch_github_releases, remove_by_rename, swap_into_place
+from installer_common import (
+    InstallJob, dir_size, fetch_github_releases, remove_by_rename, rmtree, swap_into_place,
+)
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 RUNTIME_DIR = REPO_ROOT / "runtime"
@@ -326,15 +327,24 @@ def uninstall(install_dir: str) -> dict[str, Any]:
 def cleanup_leftovers() -> None:
     """削除・インストールの失敗で残った隠しフォルダ(.removing-* / .installing-*)を回収する。
 
-    起動時に一度呼ぶ。掴まれていて消せないものは ignore_errors で次回へ持ち越す。
+    ダウンロードの途中でアプリごと落ちたときの書庫(%TEMP%)も消す。
+    起動時に一度呼ぶ。掴まれていて消せないものは次回へ持ち越す。
     """
+    import tempfile
+
+    for archive in Path(tempfile.gettempdir()).glob("story-graph-*"):
+        if _TMP_ARCHIVE_RE.fullmatch(archive.name):
+            try:
+                archive.unlink()
+            except OSError:
+                pass
     if not RUNTIME_DIR.is_dir():
         return
     for sub in RUNTIME_DIR.iterdir():
         if sub.is_dir() and (
             sub.name.startswith(".removing-") or sub.name.startswith(".installing-")
         ):
-            shutil.rmtree(sub, ignore_errors=True)
+            rmtree(sub)
 
 
 # ---- ダウンロード + 展開 --------------------------------------------
@@ -412,6 +422,10 @@ def check_download_url(url: str) -> None:
         raise ValueError(f"許可されていないダウンロード元です: {url}")
 
 
+# _tmp_zip の付ける名前(ComfyUI の書庫は拡張子だけ .7z)。利用者が置いた「story-graph-…」は対象にしない
+_TMP_ARCHIVE_RE = re.compile(r"story-graph-[0-9a-f]{32}-[a-z]+\.(zip|7z)")
+
+
 def _tmp_zip(suffix: str) -> Path:
     import tempfile
 
@@ -425,12 +439,12 @@ def _http_client() -> httpx.AsyncClient:
 
 
 async def _fetch_and_extract(
-    client: httpx.AsyncClient, url: str, tmp_zip: Path, label: str, dest_dir: Path
+    client: httpx.AsyncClient, url: str, tmp_zip: Path, label: str, dest_dir: Path, job: InstallJob
 ) -> AsyncIterator[dict[str, Any]]:
     async for p in _download(client, url, tmp_zip, label):
         yield p
     yield {"phase": "extract", "file_label": label}
-    await asyncio.to_thread(_extract, tmp_zip, dest_dir)
+    await job.run(_extract, tmp_zip, dest_dir)
 
 
 async def install_variant(
@@ -449,7 +463,7 @@ async def install_variant(
     起動候補に混ざることもない。
 
     進捗 dict を yield する。キャンセルは呼び出し側(SSE)の切断で
-    asyncio.CancelledError が飛ぶ想定。一時 zip は finally で必ず削除する。
+    asyncio.CancelledError が飛ぶ想定。一時 zip は finally で必ず削除する(InstallJob)。
     """
     asset_name = variant["asset_name"]
     dest_dir = dest_dir_for(asset_name)
@@ -459,37 +473,34 @@ async def install_variant(
 
     server_zip = _tmp_zip("server")
     cudart_zip = _tmp_zip("cudart")
+    job = InstallJob()
 
     try:
         async with _http_client() as client:
             # サーバ本体
             async for p in _fetch_and_extract(
-                client, variant["asset_url"], server_zip, "llama-server", staging
+                client, variant["asset_url"], server_zip, "llama-server", staging, job
             ):
                 yield p
 
             # CUDA ランタイムを同梱するときだけ、同じフォルダへ上書き展開する
             if include_cudart and variant.get("cudart_url"):
                 async for p in _fetch_and_extract(
-                    client, variant["cudart_url"], cudart_zip, "cudart", staging
+                    client, variant["cudart_url"], cudart_zip, "cudart", staging, job
                 ):
                     yield p
 
         if not (staging / "llama-server.exe").exists():
             raise RuntimeError("展開後に llama-server.exe が見つかりませんでした")
-        await asyncio.to_thread(swap_into_place, staging, dest_dir, "このサーバを使用中")
+        await job.run(swap_into_place, staging, dest_dir, "このサーバを使用中")
         build = _extract_build(asset_name)
         yield {"phase": "done", "build": build, "path": str(dest_dir / "llama-server.exe")}
     except BaseException:
         # 失敗・キャンセルの後始末は staging のみ(置き換え済みなら何もしない)
-        shutil.rmtree(staging, ignore_errors=True)
+        await job.discard(staging)
         raise
     finally:
-        for z in (server_zip, cudart_zip):
-            try:
-                z.unlink(missing_ok=True)
-            except OSError:
-                pass
+        await job.discard(server_zip, cudart_zip)
 
 
 async def install_cudart(variant: dict[str, Any]) -> AsyncIterator[dict[str, Any]]:
@@ -507,15 +518,13 @@ async def install_cudart(variant: dict[str, Any]) -> AsyncIterator[dict[str, Any
         raise RuntimeError("先に llama.cpp 本体をインストールしてください")
 
     cudart_zip = _tmp_zip("cudart")
+    job = InstallJob()
     try:
         async with _http_client() as client:
             async for p in _fetch_and_extract(
-                client, variant["cudart_url"], cudart_zip, "cudart", dest_dir
+                client, variant["cudart_url"], cudart_zip, "cudart", dest_dir, job
             ):
                 yield p
         yield {"phase": "done", "build": _extract_build(variant["asset_name"]), "path": str(exe)}
     finally:
-        try:
-            cudart_zip.unlink(missing_ok=True)
-        except OSError:
-            pass
+        await job.discard(cudart_zip)

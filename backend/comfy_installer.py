@@ -16,12 +16,14 @@ from __future__ import annotations
 import asyncio
 import json
 import re
-import shutil
+import subprocess
+import threading
 import uuid
 from pathlib import Path
 from typing import Any, AsyncIterator
 
-from installer_common import dir_size, fetch_github_releases, remove_by_rename, swap_into_place
+import managed_process
+from installer_common import InstallJob, dir_size, fetch_github_releases, remove_by_rename, swap_into_place
 from llama_installer import _download, _http_client, _tmp_zip
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -231,40 +233,47 @@ def _bsdtar() -> Path | None:
     return cand if cand.exists() else None
 
 
-def _extract_7z(archive: Path, dest_dir: Path) -> None:
+def _extract_7z(archive: Path, dest_dir: Path, cancelled: threading.Event) -> None:
+    """展開する(数分かかる)。cancelled が立ったら途中でやめる。"""
     tar = _bsdtar()
-    if tar is not None:
-        import subprocess
+    if tar is None:
+        raise RuntimeError("7z を展開する tar.exe(Windows 同梱の bsdtar)が見つかりません")
+    proc = subprocess.Popen(
+        [str(tar), "-xf", str(archive), "-C", str(dest_dir)],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.PIPE,
+        text=True,
+        creationflags=managed_process.NO_WINDOW,
+    )
+    while True:
+        try:
+            _, stderr = proc.communicate(timeout=0.5)
+            break
+        except subprocess.TimeoutExpired:
+            if cancelled.is_set():
+                managed_process.kill_tree(proc)
+                proc.communicate()
+                return
+    if proc.returncode != 0:
+        raise RuntimeError(f"7z の展開に失敗しました(bsdtar exit {proc.returncode}): {(stderr or '').strip()[-500:]}")
 
-        res = subprocess.run(
-            [str(tar), "-xf", str(archive), "-C", str(dest_dir)],
-            capture_output=True,
-            text=True,
-            creationflags=subprocess.CREATE_NO_WINDOW if hasattr(subprocess, "CREATE_NO_WINDOW") else 0,
-        )
-        if res.returncode == 0:
-            return
-        err = (res.stderr or "").strip()[-500:]
-        raise RuntimeError(f"7z の展開に失敗しました(bsdtar exit {res.returncode}): {err}")
-    raise RuntimeError("7z を展開する tar.exe(Windows 同梱の bsdtar)が見つかりません")
 
-
-async def install_from_archive(archive: Path, marker: dict[str, Any]) -> AsyncIterator[dict[str, Any]]:
+async def install_from_archive(archive: Path, marker: dict[str, Any], job: InstallJob) -> AsyncIterator[dict[str, Any]]:
     """ダウンロード済みの 7z を staging に展開して runtime/comfyui/ に置く(install_variant の後半)。"""
     RUNTIME_DIR.mkdir(parents=True, exist_ok=True)
     staging = RUNTIME_DIR / f".installing-{uuid.uuid4().hex}"
     staging.mkdir(parents=True)
     try:
         yield {"phase": "extract", "file_label": "ComfyUI(数分かかります)"}
-        await asyncio.to_thread(_extract_7z, archive, staging)
+        await job.run(_extract_7z, archive, staging, job.cancelled)
         root = _portable_root(staging)
         if root is None:
             raise RuntimeError("展開後に ComfyUI/main.py と python_embeded が見つかりませんでした")
         (root / MARKER_NAME).write_text(json.dumps(marker, ensure_ascii=False), encoding="utf-8")
-        await asyncio.to_thread(swap_into_place, staging, INSTALL_DIR, "ComfyUI が起動中")
+        await job.run(swap_into_place, staging, INSTALL_DIR, "ComfyUI が起動中")
         yield {"phase": "done", "build": _comfy_version(_portable_root(INSTALL_DIR) or INSTALL_DIR), "path": str(INSTALL_DIR)}
     except BaseException:
-        shutil.rmtree(staging, ignore_errors=True)
+        await job.discard(staging)
         raise
 
 
@@ -281,14 +290,12 @@ async def install_variant(variant: dict[str, Any]) -> AsyncIterator[dict[str, An
         raise ValueError(f"不正なファイル名です: {asset_name}")
     archive = _tmp_zip("comfyui").with_suffix(".7z")
     marker = {"tag": variant.get("key", "").split(":")[0], "backend": m.group(1), "asset_name": asset_name}
+    job = InstallJob()
     try:
         async with _http_client() as client:
             async for p in _download(client, variant["asset_url"], archive, "ComfyUI"):
                 yield p
-        async for p in install_from_archive(archive, marker):
+        async for p in install_from_archive(archive, marker, job):
             yield p
     finally:
-        try:
-            archive.unlink(missing_ok=True)
-        except OSError:
-            pass
+        await job.discard(archive)

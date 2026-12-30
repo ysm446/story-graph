@@ -5,7 +5,12 @@ GitHub のリリース一覧の取得。
 """
 from __future__ import annotations
 
+import asyncio
+import os
 import shutil
+import stat
+import threading
+import time
 import uuid
 from pathlib import Path
 from typing import Any, Callable
@@ -27,6 +32,73 @@ def dir_size(path: Path) -> int:
     return total
 
 
+def rmtree(path: Path) -> None:
+    """フォルダを消す。掴まれていて消せないものは残す(残骸は次の起動時に回収する)。
+
+    Windows では読み取り専用のファイル(git の .git/objects の中身など)がそれだけで消せず、
+    残骸が毎回残り続ける。属性を外してやり直す。
+    """
+    def retry(func: Callable[..., Any], target: str, _exc: BaseException) -> None:
+        if func not in (os.unlink, os.rmdir):
+            return
+        try:
+            os.chmod(target, stat.S_IWRITE)
+            func(target)
+        except OSError:
+            pass
+
+    shutil.rmtree(path, onexc=retry)
+
+
+# 取り消されたあとも続ける片付け。参照を持たないと、終わる前に GC で消えることがある
+_cleanups: set[asyncio.Task] = set()
+
+
+class InstallJob:
+    """展開と置き換えを別スレッドで進め、終わりに一時ファイルを片付ける。
+
+    取り消しても、動き始めたスレッドは止まらない。その間に片付けると、開いたままの書庫や書き込み途中の
+    フォルダを消せず、数 GB が %TEMP% と runtime/ に残る。スレッドの終わりを待ってから消す。
+    片付けは別のタスクで続けるので、待つ側が重ねて取り消されても(SSE の切断)最後まで進む。
+    """
+
+    def __init__(self) -> None:
+        self.cancelled = threading.Event()  # 長くかかる処理が、途中でやめる合図に使う
+        self._running: asyncio.Future | None = None
+
+    async def run(self, func: Callable[..., Any], *args: Any) -> Any:
+        self._running = asyncio.ensure_future(asyncio.to_thread(func, *args))
+        return await asyncio.shield(self._running)
+
+    async def discard(self, *paths: Path) -> None:
+        self.cancelled.set()
+        task = asyncio.create_task(self._discard(paths))
+        _cleanups.add(task)
+        task.add_done_callback(_cleanups.discard)
+        await asyncio.shield(task)
+
+    async def _discard(self, paths: tuple[Path, ...]) -> None:
+        if self._running is not None:
+            await asyncio.wait([self._running])
+        await asyncio.to_thread(_remove_paths, paths)
+
+
+def _remove_paths(paths: tuple[Path, ...]) -> None:
+    """消す。書き込み中だったファイルが閉じるまで少し間があるので、消せなければ何度か試す。"""
+    for path in paths:
+        for wait in (0.0, 0.2, 1.0, 3.0):
+            time.sleep(wait)
+            if path.is_dir():
+                rmtree(path)
+            else:
+                try:
+                    path.unlink(missing_ok=True)
+                except OSError:
+                    pass
+            if not path.exists():
+                break
+
+
 def remove_by_rename(target: Path, error_message: str, trash_dir: Path | None = None) -> Path:
     """target を別名へ rename してから消す。退かした先(消し切れなければ残る)を返す。
 
@@ -39,7 +111,7 @@ def remove_by_rename(target: Path, error_message: str, trash_dir: Path | None = 
         target.rename(trash)
     except OSError as e:
         raise RuntimeError(f"{error_message}: {e}") from e
-    shutil.rmtree(trash, ignore_errors=True)
+    rmtree(trash)
     return trash
 
 
@@ -69,7 +141,7 @@ def swap_into_place(staging: Path, dest_dir: Path, busy_hint: str) -> None:
             kept = "(前のインストールはそのままです)"
         raise RuntimeError(f"新しいファイルを配置できませんでした{kept}: {e}") from e
     if previous is not None:
-        shutil.rmtree(previous, ignore_errors=True)
+        rmtree(previous)
 
 
 async def fetch_github_releases(api: str, build: Callable[[dict[str, Any]], dict[str, Any] | None], *,
