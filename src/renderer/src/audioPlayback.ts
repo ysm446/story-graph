@@ -1,3 +1,4 @@
+import { isAbortError } from './api'
 import { applyVoiceRate } from './voiceRate'
 
 /** 鑑賞モードの読み上げ(useReadAloud)と返答の読み上げ(useChatVoice)が共有する再生の部品 */
@@ -55,6 +56,8 @@ export function playBlob(blob: Blob, signal: AbortSignal, slot: PlaybackSlot): P
     const off = onAbort(signal, () => done(abortError()))
     audio.onended = () => done()
     audio.onerror = () => done(new Error('音声を再生できませんでした'))
-    if (!slot.paused) audio.play().catch((e) => done(e))
+    // 鳴り始める前に一時停止すると play() は AbortError で終わる。失敗ではなく、再開する側が鳴らし直す
+    // (打ち切りは signal が受け持つので、ここで見なくてよい)
+    if (!slot.paused) audio.play().catch((e) => { if (!isAbortError(e)) done(e) })
   })
 }
