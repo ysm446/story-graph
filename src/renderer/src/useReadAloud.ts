@@ -75,7 +75,7 @@ interface Cursor {
 /** 鑑賞モードの読み上げ(docs/design/voice.md §6)。清書 → 朗読台本 → 1 行ずつ合成して順に再生する。
  *  前へ / 次へで行を飛べる(シーンの境目もまたぐ)。LLM のタスクキュー(tasks.ts)には積まない
  *  (TTS は llama-server と別のプロセスなので、読み上げ中もビート生成などを止めない)。 */
-export function useReadAloud(onSceneStart?: (nodeId: string) => void): {
+export function useReadAloud(): {
   state: ReadAloudState
   /** fromIndex のシーンの fromLine 行目から、清書済みのシーンを順に読む */
   play: (scenes: SceneEntry[], fromIndex: number, fromLine?: number) => void
@@ -98,10 +98,6 @@ export function useReadAloud(onSceneStart?: (nodeId: string) => void): {
   const seekRef = useRef<Cursor | null>(null)
   const lineAbortRef = useRef<AbortController | null>(null)
   const scenesRef = useRef<SceneEntry[]>([])
-  const onSceneStartRef = useRef(onSceneStart)
-  useEffect(() => {
-    onSceneStartRef.current = onSceneStart
-  }, [onSceneStart])
 
   const stop = useCallback((): void => {
     abortRef.current?.abort()
@@ -184,7 +180,6 @@ export function useReadAloud(onSceneStart?: (nodeId: string) => void): {
       let si = fromIndex
       let li = fromLine
       let offset: number | null = null // ページをめくって飛んだとき、本文のこの位置から読む
-      let lastScene = -1
       while (si < scenes.length) {
         if (signal.aborted) return
         if (si < 0) {
@@ -215,10 +210,6 @@ export function useReadAloud(onSceneStart?: (nodeId: string) => void): {
           continue
         }
         const scene = scenes[si]
-        if (si !== lastScene) {
-          lastScene = si
-          onSceneStartRef.current?.(scene.node.id)
-        }
         cursorRef.current = { scene: si, line: li }
         const line = lines[li]
         setState((s) => ({

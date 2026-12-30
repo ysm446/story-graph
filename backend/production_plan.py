@@ -20,7 +20,7 @@ from typing import Any
 import llm
 
 MAX_PLAN_STEPS = 24
-STEP_FLOOR = 16  # production_agent.MAX_STEPS と同じ
+STEP_FLOOR = 16  # 計画が無いとき・短いときの手順の上限
 STEP_CEILING = 48
 PROPOSAL_CHARS = 3000
 

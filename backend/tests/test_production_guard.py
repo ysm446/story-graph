@@ -214,7 +214,7 @@ def test_consult_mode_ignores_empty_and_truncation_rules(store, monkeypatch):
 
 def test_step_limit_reports_counts(store, monkeypatch):
     reads = [call("get_beats", {"node_ids": [nid]}) for nid in ["first", "last"] * 8]
-    fake_llm(monkeypatch, reads[:production.MAX_STEPS] + [{"content": "x"}])
+    fake_llm(monkeypatch, reads[:production.production_plan.STEP_FLOOR] + [{"content": "x"}])
     # 2件を交互に読むと同じ取得は2回ずつで止まらず、上限で終わる
     events = collect(store)
     assert done(events)["outcome"] in ("limit", "stalled")
@@ -475,12 +475,12 @@ def test_step_limit_gets_a_closing_report(store, monkeypatch):
     edits = [call("patch_scene", {"node_id": "first", "mode": "append", "text": f"{i}。", "reason": "追記"}) for i in range(20)]
     # 読み取りと書き込みを交互にして反復停止にかからないまま上限へ到達させる
     sequence = []
-    for i in range(production.MAX_STEPS):
+    for i in range(production.production_plan.STEP_FLOOR):
         sequence.append(edits[i] if i % 2 else call("get_beats", {"node_ids": ["first"]}))
     prompts = fake_llm(monkeypatch, sequence + [{"content": "上限までの報告"}])
     events = collect(store)
     assert done(events)["outcome"] == "limit"
-    assert len(prompts) == production.MAX_STEPS + 1
+    assert len(prompts) == production.production_plan.STEP_FLOOR + 1
     assert any("上限までの報告" in e.get("delta", "") for e in events)
     history = store.get_chat(events[0]["chat_id"])["messages"]
     closing = next(i for i, m in enumerate(history) if m.get("closing"))

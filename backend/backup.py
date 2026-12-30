@@ -128,9 +128,8 @@ def stamp(now: datetime | None = None) -> str:
     return (now or datetime.now()).strftime("%Y%m%d-%H%M%S")
 
 
-def suggested_name(store: Store, auto: bool = False) -> str:
-    mark = AUTO_MARK if auto else "-"
-    return f"{library_name(store.root)}{mark}{stamp()}.zip"
+def suggested_name(store: Store) -> str:
+    return f"{library_name(store.root)}-{stamp()}.zip"
 
 
 def prepare_db(store: Store) -> Path:

@@ -404,8 +404,8 @@ export default function App(): React.JSX.Element {
   // Context の値は中身が変わったときだけ作り直す。毎レンダー新しいオブジェクトを渡すと、
   // シーンの選択や通知で App が再レンダーされるたびに全モードが再レンダーされる
   const workspaceValue = useMemo(
-    () => ({ mode, chatHost, toolbarHost, chatOpen, toggleChat, manual, setManual, revision, changed, libraryDirty, productionTarget, followTarget, openScene }),
-    [mode, chatHost, toolbarHost, chatOpen, toggleChat, manual, revision, changed, productionTarget, followTarget, openScene]
+    () => ({ mode, chatHost, toolbarHost, chatOpen, manual, setManual, revision, changed, libraryDirty, productionTarget, followTarget, openScene }),
+    [mode, chatHost, toolbarHost, chatOpen, manual, revision, changed, productionTarget, followTarget, openScene]
   )
 
   return (

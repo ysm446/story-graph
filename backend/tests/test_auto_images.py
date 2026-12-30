@@ -117,7 +117,7 @@ def test_requests_for_prefers_reservation_and_keeps_order():
 
 
 def test_run_creates_reference_and_portrait_for_new_characters(store, fake_comfy):
-    store.set_settings({auto_images.SETTING_KEY: "1", "comfy_workflow": "default"})
+    store.set_settings({auto_images.SETTING_KEYS["character"]: "1", "comfy_workflow": "default"})
     aya = store.create_character({"name": "アヤ", "appearance": "黒髪に赤いコート"})
     events = collect(store, [auto("character", aya["id"])], fake_comfy["ensure_comfy"])
     stages = [e["stage"] for e in events if "stage" in e]
@@ -158,7 +158,7 @@ def test_run_draws_places_with_their_own_toggle(store, fake_comfy):
 def test_run_is_silent_when_disabled_or_nothing_to_do(store, fake_comfy):
     aya = store.create_character({"name": "アヤ", "appearance": "黒髪"})
     assert collect(store, [auto("character", aya["id"])], fake_comfy["ensure_comfy"]) == []
-    store.set_settings({auto_images.SETTING_KEY: "1"})
+    store.set_settings({auto_images.SETTING_KEYS["character"]: "1"})
     # 画像が既にある人物は(自動では)触らない
     store.update_character(aya["id"], {"portrait_path": "own.png"})
     assert collect(store, [auto("character", aya["id"]), auto("character", "missing"), auto("other", "x")],
@@ -183,7 +183,7 @@ def test_explicit_request_redraws_even_when_disabled_and_keeps_old_images_in_sto
 
 
 def test_run_reports_comfy_failure_once_and_per_item_errors(store, fake_comfy, monkeypatch):
-    store.set_settings({auto_images.SETTING_KEY: "1"})
+    store.set_settings({auto_images.SETTING_KEYS["character"]: "1"})
     a = store.create_character({"name": "A", "profile": "旅人"})
     b = store.create_character({"name": "B", "appearance": "金髪"})
 

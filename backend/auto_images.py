@@ -30,7 +30,6 @@ KINDS = ("character", "place", "scene")
 GETTERS = {"character": "get_character", "place": "get_place", "scene": "get_node"}
 # 作った資料の画像を自動で描くか(アプリ単位。"1" でオン)。シーンに自動は無い(予約だけ)
 SETTING_KEYS = {"character": "comfy_auto_character_images", "place": "comfy_auto_place_images"}
-SETTING_KEY = SETTING_KEYS["character"]
 
 
 def get_item(store: Any, kind: str, item_id: str) -> dict[str, Any] | None:

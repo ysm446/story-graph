@@ -222,7 +222,6 @@ function StructureModeInner({
     return saved >= 220 && saved <= 1200 ? saved : 340
   })
   const rowRef = useRef<HTMLDivElement | null>(null)
-  const canvasColumnRef = useRef<HTMLDivElement | null>(null)
   const canvasRef = useRef<HTMLElement | null>(null) // React Flow の描画領域(中央配置の基準)
   // 生成 UI はキャンバスの面積を食うので、既定は畳んでツールバーのボタンから開く
   const [genPanelOpen, setGenPanelOpen] = useState(false)
@@ -2716,10 +2715,6 @@ function StructureModeInner({
     setSelectedEdgeId(null)
     setInspectorFocus('scene')
   })
-  // 章ノードのダブルクリックで章の中へ(章ビューのドリルダウン)
-  const onNodeDoubleClick = useStableCallback((_: React.MouseEvent, node: Node): void => {
-    if (node.type === 'chapterNode') setChapterView((node.data as ChapterNodeData).group.id)
-  })
   const onConnect = useStableCallback((connection: Connection): void => void handleConnect(connection))
   const isValidConnectionStable = useStableCallback((connection: Edge | Connection): boolean =>
     isValidConnection(connection as Connection)
@@ -3044,7 +3039,7 @@ function StructureModeInner({
     <div className="flex h-full flex-col">
       <div ref={rowRef} className="flex min-h-0 flex-1 flex-col">
         {/* 中央のキャンバス。詳細欄はこの下、共通チャットはAppの右ペインへ表示する */}
-        <div ref={canvasColumnRef} className="flex min-h-0 min-w-0 flex-1 flex-col">
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col">
         {/* 制作中は書き換えだけを止める(writeLock.ts)。キャンバスの移動・拡大縮小・選択はできる */}
         <main ref={canvasRef} data-write-locked={productionEditingLocked ? 'true' : undefined} className="relative min-h-0 flex-1" style={{ background: 'var(--bg-canvas)' }}>
           <ZoomedOutTitlesEnabled.Provider value={zoomedOutTitles}>
@@ -3067,7 +3062,6 @@ function StructureModeInner({
             // 毎レンダー新しい関数を渡すと React Flow 内部の memo が外れ、
             // 画面に出ている全カード・全エッジが描き直される
             onNodeClick={onNodeClick}
-            onNodeDoubleClick={onNodeDoubleClick}
             onSelectionChange={handleSelectionChange}
             // 制作中は、接続・切断・移動・右クリックの操作(どれも書き換え)を受け付けない
             onConnect={productionEditingLocked ? undefined : onConnect}

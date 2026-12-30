@@ -33,7 +33,6 @@ from store import Store
 from generated_text import normalize_scene_text
 from production_policy import CONTENT_FIELDS, ProductionPolicy
 
-MAX_STEPS = 16
 CREATE_SCENE_TOOLS = {"insert_scene", "branch_scene"}
 WRITE_TOOLS = CREATE_SCENE_TOOLS | {"update_scene", "patch_scene", "delete_scene", "reconnect_scene"} | production_library.WRITE_TOOLS | production_chapters.WRITE_TOOLS
 TOOL_LABELS = {

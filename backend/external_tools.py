@@ -49,7 +49,6 @@ INSTRUCTIONS = (
 
 DESTRUCTIVE = {"delete_scene", "delete_character", "delete_place", "delete_chapter"}
 _EXCLUDED = {"generate_images", "update_work_memory", "use_tools"}  # 段階 2、またはローカル LLM のための制御
-_EXTRA_READ = {"get_events", "list_pending"}
 _EXTRA_WRITE = {"set_scene_events", "set_chapter_digest"}
 _SCENE_WRITE = {"insert_scene", "branch_scene", "update_scene", "patch_scene", "delete_scene", "reconnect_scene"}
 _LIBRARY_WRITE = production_library.WRITE_TOOLS

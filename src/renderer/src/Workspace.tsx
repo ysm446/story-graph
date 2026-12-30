@@ -10,7 +10,6 @@ export const WorkspaceContext = createContext<{
   /** モード切替の行の、そのモードの操作を置く場所(構造モードのツールバー。2026-10-19) */
   toolbarHost: HTMLDivElement | null
   chatOpen: boolean
-  toggleChat: () => void
   manual: boolean
   setManual: (value: boolean) => void
   revision: number

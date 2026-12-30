@@ -16,7 +16,6 @@ from pathlib import Path
 log = logging.getLogger(__name__)
 
 MODEL_NAME = "cl-nagoya/ruri-v3-310m"
-EMBEDDING_DIM = 768
 QUERY_PREFIX = "検索クエリ: "
 DOCUMENT_PREFIX = "検索文書: "
 
