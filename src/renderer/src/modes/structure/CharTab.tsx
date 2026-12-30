@@ -70,7 +70,9 @@ export function CharTab({
   const [charId, setCharId] = useState<string | null>(focusChar?.id && node.cast.includes(focusChar.id) ? focusChar.id : node.cast[0] ?? null)
   useEffect(() => {
     if (focusChar && node.cast.includes(focusChar.id)) setCharId(focusChar.id)
-  }, [focusChar, node.cast])
+    // node.cast は読み直しのたびに新しい配列になる。依存に入れると、左の一覧で選んだ人物が保存などのたびに戻る
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [focusChar, node.id])
   const [factKey, setFactKey] = useState('')
   const [factValue, setFactValue] = useState('')
   const [relTarget, setRelTarget] = useState('')
