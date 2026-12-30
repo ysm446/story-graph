@@ -1725,12 +1725,15 @@ class Store:
 
     def replace_events(self, node_id: str, events: list[dict[str, Any]],
                        source: str = "user", commit: bool = True,
-                       record_basis: bool = True) -> list[dict[str, Any]]:
+                       record_basis: bool = True,
+                       basis: dict[str, Any] | None = None) -> list[dict[str, Any]]:
         """ノードのイベント列を置換する。events の要素は {id?, type, payload, source?}。
         id を渡すと引き継ぐ(memory_compress.replaces / reasons の参照を壊さない)。
 
         record_basis: いまの本文に合わせて書いたものとして、古さの印を消す(既定)。本文と突き合わせない
-        保守の書き替え(登場イベントの掃除など)は False にする。docs/design/event-staleness.md §4。"""
+        保守の書き替え(登場イベントの掃除など)は False にする。docs/design/event-staleness.md §4。
+        basis: イベントを作るのに使ったシーン(本文・登場人物・場所)。LLM を待つ間に本文が変わっていたら
+        「要更新」が残る。無ければいまの本文。"""
         # 章境界の cutoff 用に、編集前の章末尾の状態ハッシュを控える
         boundary = self._digest_boundary_for(node_id)
         old_memory_ids = [
@@ -1762,7 +1765,7 @@ class Store:
                 ),
             )
         if record_basis:
-            self._record_events_basis(node_id)
+            self._record_events_basis(node_id, basis)
         self._sync_memories(node_id, commit=False)
         self._mark_digest_stale(node_id)
         # 章境界の early cutoff: まとめ済みの章の中の編集で、章末尾の状態が
@@ -1784,12 +1787,13 @@ class Store:
             self.conn.commit()
         return self.list_events(node_id)
 
-    def _record_events_basis(self, node_id: str) -> None:
-        """いまの本文・登場人物・場所の指紋を「イベントを書いたときの値」として覚える。"""
+    def _record_events_basis(self, node_id: str, basis: dict[str, Any] | None = None) -> None:
+        """本文・登場人物・場所(basis。無ければいまの値)の指紋を「イベントを書いたときの値」として覚える。"""
         row = self.conn.execute(
             'SELECT beat, "cast", location FROM nodes WHERE id = ? AND kind IS NULL', (node_id,)
         ).fetchone()
         if row is not None:
+            row = basis or row
             self.conn.execute(
                 "UPDATE nodes SET events_basis = ? WHERE id = ?",
                 (db_mod.events_fingerprint(row["beat"], row["cast"], row["location"]), node_id),

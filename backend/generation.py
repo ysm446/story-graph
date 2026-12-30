@@ -935,6 +935,10 @@ async def extract_events(
     # char_introduce / char_retire はスキーマから外してあるが、古いモデル出力や
     # 想定外の出力が混ざっても取り込まない(登場は cast から導出、退場は作者の判断)
     extracted = [e for e in result["events"] if e["type"] not in ("char_introduce", "char_retire")]
+    # ここから確定まで await しない。待つ間に作者が足したイベントも残すため、いまのシーンから拾う
+    current = store.get_node(node_id)
+    if current is None:
+        raise KeyError(f"node not found: {node_id}")
     # 手動イベントは残す。ただし char_introduce は冗長なので拾わない。抽出結果と
     # 完全に同じ内容のものも二重にならないよう落とす
     extracted_keys = {(e["type"], json.dumps(e["payload"], sort_keys=True)) for e in extracted}
@@ -942,7 +946,7 @@ async def extract_events(
         [
             # id を引き継ぐ(消すと再抽出のたびに参照(replaces / reasons)が宙に浮く)
             {"id": e["id"], "type": e["type"], "payload": e["payload"], "source": "user"}
-            for e in node["events"]
+            for e in current["events"]
             if e["source"] == "user"
             and e["type"] != "char_introduce"
             and (e["type"], json.dumps(e["payload"], sort_keys=True)) not in extracted_keys
@@ -953,6 +957,7 @@ async def extract_events(
     store.replace_events(
         node_id,
         [{"type": e["type"], "payload": e["payload"], "source": "llm"} for e in extracted] + kept,
+        basis=node,  # 待つ間に本文が変わっていたら「要更新」を残す
     )
     return store.list_events(node_id)
 

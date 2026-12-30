@@ -421,3 +421,31 @@ def test_proofread_limit_follows_the_text_and_truncation_is_an_error(store, monk
     last = asyncio.run(collect())[-1]
     assert "途切れました" in last["error"] and "done" not in last
     assert limits == [8256, 8256]
+
+
+def test_extract_events_respects_edits_made_while_waiting(store, monkeypatch):
+    """LLM を待つ間に本文を変え、イベントを手で足した場合: 「要更新」が残り、足したイベントも消えない。"""
+    node = store.append_node({"title": "a", "beat": "古い本文", "cast": ["aya"]})
+    added = {"type": "memory_add", "payload": {"char": "aya", "content": "待つ間に足した"}, "source": "user"}
+
+    async def fake(*args, **kwargs):
+        store.update_node(node["id"], {"beat": "新しい本文"})
+        store.replace_events(node["id"], [added])
+        return {"events": [{"type": "memory_add", "payload": {"char": "aya", "content": "古い本文の出来事"}}]}
+
+    monkeypatch.setattr(llm_mod, "chat_json", fake)
+    events = asyncio.run(generation.extract_events(store, "http://fake", node["id"]))
+    assert [e["payload"]["content"] for e in events] == ["古い本文の出来事", "待つ間に足した"]
+    assert store.get_node(node["id"])["events_status"] == "stale"
+
+
+def test_extract_events_of_a_scene_deleted_while_waiting(store, monkeypatch):
+    node = store.append_node({"title": "a", "beat": "本文", "cast": ["aya"]})
+
+    async def fake(*args, **kwargs):
+        store.delete_node(node["id"])
+        return {"events": []}
+
+    monkeypatch.setattr(llm_mod, "chat_json", fake)
+    with pytest.raises(KeyError):
+        asyncio.run(generation.extract_events(store, "http://fake", node["id"]))

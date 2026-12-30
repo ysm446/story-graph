@@ -2378,6 +2378,8 @@ async def extract_events(node_id: str) -> dict[str, Any]:
     try:
         base_url = await llama.ensure_running(store.get_settings())
         events = await generation.extract_events(store, base_url, node_id)
+    except KeyError:  # 待つ間にシーンが削除された
+        raise HTTPException(404, "node not found")
     except RuntimeError as e:
         raise HTTPException(500, str(e))
     return {"events": events, "validation": store.validate(node_id)}
