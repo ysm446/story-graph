@@ -314,6 +314,13 @@ class _ReasoningSeen:
         _note_reasoning(base_url, self.model, self.reasoned)
 
 
+def _log_stats(entry: dict[str, Any], stats: dict[str, Any]) -> None:
+    """ストリームの統計をプロンプトの記録へ写す。"""
+    if stats:
+        entry["usage"] = {"prompt_tokens": stats.get("prompt_tokens"), "completion_tokens": stats.get("tokens")}
+        entry["finish_reason"] = stats.get("finish_reason")
+
+
 async def chat_stream(
     messages: list[dict[str, Any]],
     *,
@@ -355,6 +362,7 @@ async def chat_stream(
         raise
     finally:
         entry["response"] = "".join(collected)[:3000]
+        _log_stats(entry, stats)
 
 
 async def chat_stream_tools(
@@ -431,9 +439,7 @@ async def chat_stream_tools(
     entry["response"] = (
         content[:3000] if content else json.dumps(calls, ensure_ascii=False)[:3000] if calls else ""
     )
-    if stats:
-        entry["usage"] = {"prompt_tokens": stats.get("prompt_tokens"), "completion_tokens": stats.get("tokens")}
-        entry["finish_reason"] = stats.get("finish_reason")
+    _log_stats(entry, stats)
     yield (
         "done",
         {

@@ -30,6 +30,10 @@ def test_chat_stream_yields_deltas_and_stats(monkeypatch):
     assert "".join(asyncio.run(run())) == "こんにちは"
     assert stats["tokens"] == 3
     assert stats["finish_reason"] == "stop"
+    # プロンプトの記録にも残る(ツール付きのストリームと同じ)
+    entry = llm.PROMPT_LOG[0]
+    assert entry["finish_reason"] == "stop"
+    assert entry["usage"] == {"prompt_tokens": 9, "completion_tokens": 3}
 
 
 def test_chat_stream_tools_assembles_tool_call_fragments(monkeypatch):
