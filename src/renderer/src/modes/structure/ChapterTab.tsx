@@ -123,11 +123,13 @@ export function ChapterTab({
     }
   }, [group.id])
 
-  // 生成タスクの完了は notifyGraphChanged → reload → groups の変化で伝わるので、
-  // has_digest / digest_stale が動いたときも取り直す
+  // 生成タスクや外部の LLM の書き込みは notifyGraphChanged → reload → groups の変化で伝わる。中身が変わった
+  // ときも取り直す(有無と「要更新」だけを見ると、最新のまとめを作り直したときに古い表示のまま残り、
+  // そこで 1 枚直して確定すると新しいまとめが消える)
+  const savedDigest = JSON.stringify(group.digest_events)
   useEffect(() => {
     void refetch()
-  }, [refetch, group.has_digest, group.digest_stale])
+  }, [refetch, savedDigest, group.digest_stale])
 
   const generate = (): void => {
     enqueueTask({
