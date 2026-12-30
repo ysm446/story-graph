@@ -34,14 +34,13 @@ import time
 from pathlib import Path
 from typing import Any, AsyncIterator
 
+import managed_process
 from installer_common import dir_size, remove_by_rename
 from tts import REPO_ROOT, fill, get_engine
 
 RUNTIME_DIR = REPO_ROOT / "runtime"
 TTS_DIR = RUNTIME_DIR / "tts"
 MARKER_NAME = ".story-graph-install.json"
-
-_NO_WINDOW = subprocess.CREATE_NO_WINDOW if hasattr(subprocess, "CREATE_NO_WINDOW") else 0
 
 
 SERVER_DIR_PREFIX = "tts_server_dir_"  # + エンジン ID。app_settings でアプリ単位(PC ごと)の設定にしてある
@@ -205,7 +204,7 @@ async def run_streaming(
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
         stdin=subprocess.DEVNULL,
-        creationflags=_NO_WINDOW,
+        creationflags=managed_process.NO_WINDOW,
     )
 
     def pump() -> None:
@@ -227,20 +226,11 @@ async def run_streaming(
             tail = (tail + [line])[-15:]
             yield line
     except BaseException:
-        _kill_tree(proc)
+        managed_process.kill_tree(proc)
         raise
     if proc.returncode != 0:
         detail = "\n".join(tail[-6:])
         raise RuntimeError(f"{Path(cmd[0]).name} が失敗しました(exit {proc.returncode}):\n{detail}")
-
-
-def _kill_tree(proc: subprocess.Popen) -> None:
-    if proc.poll() is not None:
-        return
-    try:
-        subprocess.run(["taskkill", "/PID", str(proc.pid), "/T", "/F"], capture_output=True, check=False)
-    except OSError:
-        proc.kill()
 
 
 # ---- インストール --------------------------------------------------------
@@ -329,7 +319,7 @@ async def install(engine: dict[str, Any], settings: dict[str, str] | None = None
 def _git_head(git: str, path: Path) -> str | None:
     try:
         res = subprocess.run(
-            [git, "rev-parse", "--short", "HEAD"], cwd=str(path), capture_output=True, text=True, creationflags=_NO_WINDOW
+            [git, "rev-parse", "--short", "HEAD"], cwd=str(path), capture_output=True, text=True, creationflags=managed_process.NO_WINDOW
         )
         return res.stdout.strip() or None
     except OSError:

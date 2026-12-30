@@ -4,10 +4,11 @@ import CharAvatar from './CharAvatar'
 import { EVENTS_CONFIRM_LABEL, EVENTS_CONFIRM_TIP, EVENTS_STATUS_LABEL, EVENTS_STATUS_TIP } from './eventsStatus'
 import { EditActions, editKeys, EditPencil } from './FieldEdit'
 import { Icon, type IconName } from './icons'
+import { latestEventInputs } from './modes/structure/events'
 import RelationBar from './RelationBar'
 import { showStatusNotice } from './statusNotice'
 import { enqueueTask, notifyGraphChanged, useTaskFor } from './tasks'
-import type { Character, EventInput, StateSnapshot, StoryEvent, StoryNode } from './types'
+import type { Character, EventInput, StateSnapshot, StoryNode } from './types'
 import { useElapsedSeconds } from './useElapsed'
 
 /** イベントの追加・編集・削除。
@@ -560,20 +561,6 @@ export default function EventsEditor({
     )
   )
 
-  // putEvents は全件置換なので、手元の node.events を土台にすると、直前の保存が
-  // reload 前だった場合にそのイベントが消える。保存前にサーバーの最新を取り直す
-  const latestEvents = async (): Promise<StoryEvent[]> => {
-    try {
-      return (await api.getNode(node.id)).events ?? node.events
-    } catch {
-      return node.events
-    }
-  }
-
-  const toInputs = (events: StoryEvent[]): EventInput[] =>
-    // id を引き継ぐ(編集で ID が変わると replaces / reasons の参照が壊れる)
-    events.map((e) => ({ id: e.id, type: e.type, payload: e.payload, source: e.source }))
-
   // 成功したかを返す(失敗時はフォームを閉じず入力を残す)
   const save = async (events: EventInput[]): Promise<boolean> => {
     setSaving(true)
@@ -591,7 +578,7 @@ export default function EventsEditor({
     }
   }
 
-  // saving は save() の中でも立つが、latestEvents(getNode)の往復中が無防備に
+  // saving は save() の中でも立つが、latestEventInputs(getNode)の往復中が無防備に
   // なる。連打すると 2 発目が 1 発目の反映前のイベント列を土台にして、全件置換で
   // 打ち消してしまうので、各ハンドラの入口で同期的に立てる
   const handleDelete = (index: number): void => {
@@ -599,14 +586,14 @@ export default function EventsEditor({
     const targetId = node.events[index]?.id
     setEditing(null)
     setSaving(true)
-    void latestEvents().then((base) => save(toInputs(base.filter((e) => e.id !== targetId))))
+    void latestEventInputs(node.id, node.events).then((base) => save(base.filter((e) => e.id !== targetId)))
   }
 
   const handleAdd = (): void => {
     if (!adding || saving) return
     setSaving(true)
-    void latestEvents().then(async (base) => {
-      const ok = await save([...toInputs(base), { type: adding.type, payload: adding.payload, source: 'user' }])
+    void latestEventInputs(node.id, node.events).then(async (base) => {
+      const ok = await save([...base, { type: adding.type, payload: adding.payload, source: 'user' }])
       if (ok) setAdding(null)
     })
   }
@@ -616,8 +603,8 @@ export default function EventsEditor({
     const targetId = editing.id
     const payload = editing.payload
     setSaving(true)
-    void latestEvents().then(async (base) => {
-      const events = toInputs(base).map((e) =>
+    void latestEventInputs(node.id, node.events).then(async (base) => {
+      const events = base.map((e) =>
         e.id === targetId ? { ...e, payload, source: 'user' as const } : e
       )
       const ok = await save(events)

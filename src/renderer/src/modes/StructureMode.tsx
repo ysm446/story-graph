@@ -269,7 +269,7 @@ function StructureModeInner({
     onSelectedNodeChange?.(selectedId)
   }, [selectedId, onSelectedNodeChange])
 
-  // 範囲選択の数をステータスバーへ。構造以外での表示はAppが抑制する。
+  // 選択中のシーンの数。ステータスバーに出し(構造以外での表示はAppが抑制する)、⟲ の対象にもなる(2 つ以上で部分整列)
   const selectionCount = flowNodes.filter((n) => n.selected).length
   useEffect(() => {
     onSelectionCountChange?.(selectionCount)
@@ -2397,7 +2397,6 @@ function StructureModeInner({
   }
 
   const selectedNode = graphNodes.find((n) => n.id === selectedId) ?? null
-  const selectedCount = flowNodes.filter((n) => n.selected).length // ⟲ の対象(2 つ以上で部分整列)
   // 「いまどの章を指しているか」。シーンを選んでいるときはシーン優先(= null)、
   // 章カードを選んでいればその章、章内ビューで何も選んでいなければその章。
   // インスペクタの章パネル、相談チャットのアンカー、生成・追加の足し先で共用する
@@ -3190,11 +3189,11 @@ function StructureModeInner({
                   effectiveView === 'chapters'
                     ? '章カードと未分類のシーンだけを整列する(章の中は変えません)'
                     : effectiveView === 'focused'
-                      ? selectedCount >= 2
-                        ? `選択中の ${selectedCount} シーンだけを整列する`
+                      ? selectionCount >= 2
+                        ? `選択中の ${selectionCount} シーンだけを整列する`
                         : 'この章に見えているシーンだけを整列する(章の外は変えません)'
-                      : selectedCount >= 2
-                        ? `選択中の ${selectedCount} シーンだけを整列する`
+                      : selectionCount >= 2
+                        ? `選択中の ${selectionCount} シーンだけを整列する`
                         : '手動配置をリセットして全体を自動レイアウトに戻す(複数選択中なら選択分だけ整列)'
                 }
               >
