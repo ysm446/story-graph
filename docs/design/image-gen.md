@@ -1,7 +1,7 @@
 # 画像生成(ComfyUI 連携)— キャラクターの参照画像・場面の挿絵・場所の画像
 
 作成日時: 2026-08-26 15:15
-更新日時: 2026-10-30 01:28
+更新日時: 2026-12-30 19:17
 
 ローカルの ComfyUI で挿絵を作る仕組みの設計メモ。2026-08-26 のユーザー発案
 ([progress.md](../plan/progress.md) の「場面の画像生成」)。画像は**装飾専用**で、
@@ -69,7 +69,8 @@ API 形式の JSON テンプレート `workflows/ref_t2i.json` を `comfy.build_
   既定値は steps 4 / cfg 1 / shift 3.1(蒸留モデルの推奨)。チェックポイント名と steps / cfg / shift は
   組の `values` が持つ(§12。2026-10-16 から設定画面には無い)。ネガティブプロンプトだけ設定 `comfy_negative`。
 - 実行は `/prompt` → `/history/{id}` を 1 秒ごとにポーリング → 出力の `images[0]` を `/view` で取得。
-  クライアント切断(AbortController)では `/interrupt` を送って GPU を解放する。
+  クライアント切断(AbortController)・時間切れでは、キューから外して `/interrupt`(`prompt_id` 付き)を送り、その生成だけを
+  止めて GPU を解放する。切断の後始末は重ねて取り消されるので、別のタスクで送り切る(`comfy._interrupt_shielded`)。
 - **場面用の編集ワークフロー** `comfy.build_edit_workflow`(`workflows/scene_edit.json`。同じ AIO チェックポイント。
   テンプレートは 3 枚分の LoadImage を持ち、渡した枚数より後ろのノードと image2/3 の配線を build 時に外す):
   `LoadImage`("10"〜"12")→ `TextEncodeQwenImageEditPlus`("3" 正 / "4" 負。clip + vae + image1..3)→

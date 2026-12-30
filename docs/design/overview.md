@@ -1,7 +1,7 @@
 # 全体設計(アーキテクチャ)
 
 作成日時: 2026-08-09 15:30
-更新日時: 2026-12-20 18:49
+更新日時: 2026-12-30 19:17
 
 このアプリが **どう組まれているか** をまとめた入口。「何を作るか」は
 [story-graph-spec.md](../story-graph-spec.md)(仕様)と [plan/goals.md](../plan/goals.md)(目的・価値)、
@@ -220,8 +220,8 @@ UI の色・角丸・余白は `index.css` の CSS 変数(`--bg-*` / `--text-*` 
   `fact_set`)。キャラの登場・退場や関係の直接指定は手動の領分
 - **プロンプトは設定画面で編集できる**。組み立て方と編集可能な範囲は
   [system-prompts.md](system-prompts.md)
-- 終了時は `POST /llm/stop` で **VRAM を明示的に解放**してから sidecar を落とす。
-  外部起動の llama-server は管理外なので止めない(意図的)
+- 終了時は `POST /llm/stop`・`/comfy/stop`・`/tts/stop` で **VRAM を明示的に解放**してから sidecar を落とす。
+  外部で起動したサーバーは管理外なので止めない(意図的)
 
 ## 8. 起動と終了
 
@@ -240,7 +240,7 @@ UI の色・角丸・余白は `index.css` の CSS 変数(`--bg-*` / `--text-*` 
 
 **終了**
 
-`before-quit` で一度 quit を止め、`POST /llm/stop` → sidecar を
+`before-quit` で一度 quit を止め、`POST /llm/stop`・`/comfy/stop`・`/tts/stop` → sidecar を
 `taskkill /T /F`(プロセスツリー)で落としてから改めて quit する。
 `quit` でも保険の `stopSidecar()` を通す。
 
