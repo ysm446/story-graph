@@ -1,6 +1,6 @@
 import DetailSplit from '../../DetailSplit'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { api, assetUrl, isVideoAsset } from '../../api'
+import { api, assetUrl, isAbortError, isVideoAsset } from '../../api'
 import AutoTextarea from '../../AutoTextarea'
 import { showStatusNotice } from '../../statusNotice'
 import CharAvatar from '../../CharAvatar'
@@ -137,14 +137,14 @@ export function ChapterTab({
       detail: group.title,
       kind: 'digest',
       nodeId: group.id, // 章 ID を目印にする(useTasks の絞り込み用)
-      runner: async () => {
+      runner: async ({ signal }) => {
         // キュー(tasks.ts)は runner の例外を握りつぶすので、ここで知らせる。
         // 章タブはタスク完了前に閉じられていることがあるため、setError ではなく全体の通知に出す
         try {
-          await api.generateGroupDigest(group.id)
+          await api.generateGroupDigest(group.id, signal)
           notifyGraphChanged()
         } catch (e) {
-          showStatusNotice(`章のまとめを作れませんでした(${group.title}): ${String(e)}`)
+          if (!isAbortError(e)) showStatusNotice(`章のまとめを作れませんでした(${group.title}): ${String(e)}`)
         }
       }
     })

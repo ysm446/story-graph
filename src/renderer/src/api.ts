@@ -290,8 +290,8 @@ export const api = {
   getGroupDigest: (groupId: string) =>
     request<{ digest_events: EventInput[] | null; digest_stale: number }>(`/groups/${groupId}/digest`),
   // LLM でまとめを生成してそのまま保存する(あとから編集できる)
-  generateGroupDigest: (groupId: string) =>
-    request<Group>(`/groups/${groupId}/digest/generate`, { method: 'POST' }),
+  generateGroupDigest: (groupId: string, signal?: AbortSignal) =>
+    request<Group>(`/groups/${groupId}/digest/generate`, { method: 'POST', signal }),
   // まとめて更新(docs/design/bulk-update.md)。対象を数える / 始める前の状態を保存する /
   // 章のまとめを 1 件作り直す(保存は始めるときに済んでいるので、章ごとの自動保存はしない)
   bulkUpdatePlan: (includeBranches: boolean) =>

@@ -764,7 +764,7 @@ async def get_group_digest(group_id: str) -> dict[str, Any]:
 
 
 @app.post("/groups/{group_id}/digest/generate")
-async def generate_group_digest(group_id: str, snapshot: bool = True) -> dict[str, Any]:
+async def generate_group_digest(group_id: str, request: Request, snapshot: bool = True) -> dict[str, Any]:
     """LLM で章のまとめを生成してそのまま保存する(内容は後から編集できる)。
 
     snapshot=false は「まとめて更新」用(始めるときに 1 回保存済み。章ごとに自動保存を積むと、
@@ -774,7 +774,7 @@ async def generate_group_digest(group_id: str, snapshot: bool = True) -> dict[st
         await snapshots.auto(store, "章のまとめ更新の前", 60)
     try:
         base_url = await llama.ensure_running(store.get_settings())
-        return await generation.generate_group_digest(store, base_url, group_id)
+        return await _until_disconnect(request, generation.generate_group_digest(store, base_url, group_id))
     except KeyError:
         raise HTTPException(404, "group not found")
     except ValueError as e:
