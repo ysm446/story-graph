@@ -78,3 +78,14 @@ def test_make_passes_outline_and_proposal_and_swallows_failures(store, monkeypat
         raise RuntimeError("down")
     monkeypatch.setattr(llm, "chat_json", broken)
     assert asyncio.run(production_plan.make(store, "fake", "x", [])) is None
+
+
+def test_proposal_survives_switching_to_manual_edit():
+    history = [
+        {"role": "user", "content": "案を出して"},
+        {"role": "assistant", "content": "案A: 橋で再会する。"},
+        {"role": "user", "content": "案Aで進めて", "execute": True},
+        {"role": "user", "content": production_plan.MANUAL_EDIT_STARTED},
+        {"role": "user", "content": production_plan.MANUAL_EDIT_ENDED},
+    ]
+    assert production_plan.proposal_from(history) == "案A: 橋で再会する。"

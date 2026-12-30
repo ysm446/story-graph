@@ -62,10 +62,21 @@ NOTICE_KEYS = ("operation", "snapshot", "step", "instruction", "instruction_revi
                "undo", "undo_done", "stale_notice", "plan", "outcome", "image_request", "auto_image")
 
 
+# 手動編集の切り替えで会話に入る文。LLM に状況を伝えるため role は user だが、作者の依頼ではない
+MANUAL_EDIT_STARTED = "手動編集に切り替えました。"
+MANUAL_EDIT_ENDED = "手動編集を終えました。最新の本文と接続を読み直し、手動の変更を尊重して続きを進めてください。"
+
+
+def last_request_index(messages: list[dict[str, Any]]) -> int | None:
+    """最後の作者の依頼の位置。途中指示と、手動編集の切り替えの文は数えない。"""
+    return next((i for i in range(len(messages) - 1, -1, -1)
+                 if messages[i].get("role") == "user" and not messages[i].get("instruction")
+                 and messages[i].get("content") not in (MANUAL_EDIT_STARTED, MANUAL_EDIT_ENDED)), None)
+
+
 def proposal_item(history: list[dict[str, Any]]) -> dict[str, Any] | None:
     """直前の相談の提案(最後の作者の発言より前の、最後の文章の応答)の発言。無ければ None。"""
-    last_user = next((i for i in range(len(history) - 1, -1, -1)
-                      if history[i].get("role") == "user" and not history[i].get("instruction")), None)
+    last_user = last_request_index(history)
     if last_user is None:
         return None
     for item in reversed(history[:last_user]):

@@ -15,6 +15,9 @@ export interface ProductionSuggestion { label: string; text: string; execute: bo
 /** 画像の依頼(backend の production_guard.IMAGE_REQUEST_PATTERN と同じ形) */
 const IMAGE_REQUEST = /(画像|イラスト|絵|アイコン|立ち絵|ポートレート|挿絵).{0,12}?(作|つく|描|生成|出し|用意)/
 
+/** 手動編集の切り替えで会話に入る文(backend の production_plan.MANUAL_EDIT_STARTED / ENDED)。作者の依頼ではない */
+const MANUAL_EDIT_NOTES = ['手動編集に切り替えました。', '手動編集を終えました。最新の本文と接続を読み直し、手動の変更を尊重して続きを進めてください。']
+
 /** 章の因果と引きのレビューの観点。docs/storytelling.md を短くしたもの(基準を変えたら両方を直す)。
  * 「設定」などの語を入れない(応答の後の候補が、下の settings の判定で設定案の保存に切り替わる) */
 const STORY_FLOW_REVIEW = `この章の出来事のつながりと、先を読みたくなる力をレビューしてください。前提の矛盾や文章表現の点検は今回の対象外です。
@@ -46,7 +49,7 @@ export function productionSuggestions(messages: ContextMessage[], selection: Pro
   chapter: { id: string; title: string } | null = null, proceedFallback = true,
   /** 選択中のシーンの清書の目安の字数(シーンの指定、無ければ共通の設定。0 = 指定なし) */
   sceneChars = 0): ProductionSuggestion[] {
-  const reverseUser = [...messages].reverse().findIndex((message) => message.role === 'user')
+  const reverseUser = [...messages].reverse().findIndex((message) => message.role === 'user' && !message.instruction && !MANUAL_EDIT_NOTES.includes(message.content))
   const lastUser = reverseUser < 0 ? -1 : messages.length - 1 - reverseUser
   const recent = messages.slice(lastUser + 1)
   const reply = [...recent].reverse().find((message) => message.role === 'assistant' && !message.operation && !message.snapshot && !message.instruction && message.content.trim())

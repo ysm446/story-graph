@@ -15,7 +15,7 @@ from __future__ import annotations
 from typing import Any
 
 import llm
-from production_plan import NOTICE_KEYS
+from production_plan import NOTICE_KEYS, last_request_index
 from store import Store
 
 MAX_SUGGESTIONS = 3  # 案が2つあると「進めて」だけで2枠使うので、もう1枠残す
@@ -57,8 +57,7 @@ def schema(kinds: list[str]) -> dict[str, Any]:
 
 def last_exchange(messages: list[dict[str, Any]]) -> tuple[dict[str, Any], str] | None:
     """最後の依頼と、それに対する最後の文章の応答。応答が無ければ None。"""
-    index = next((i for i in range(len(messages) - 1, -1, -1)
-                  if messages[i].get("role") == "user" and not messages[i].get("instruction")), None)
+    index = last_request_index(messages)
     if index is None:
         return None
     reply = next((m["content"].strip() for m in reversed(messages[index + 1:])

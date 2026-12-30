@@ -5,6 +5,7 @@ import pytest
 import db
 import embed
 import llm as llm_mod
+import production_plan
 import production_suggest
 from store import Store
 
@@ -108,3 +109,15 @@ def test_last_exchange_skips_the_notices_after_a_run(notice):
         {"role": "assistant", "content": "知らせの文", notice: {"id": "x"}},
     ]
     assert production_suggest.last_exchange(messages)[1] == "描写を足しました。帰還の動機が弱いままです。"
+
+
+def test_manual_edit_switches_are_not_the_authors_request():
+    """実行中に手動編集へ切り替えても、最後の依頼は元の依頼のまま(実行の後に案を進める候補を出さない)。"""
+    messages = [
+        {"role": "user", "content": "案Bで進めて", "execute": True},
+        {"role": "user", "content": production_plan.MANUAL_EDIT_STARTED},
+        {"role": "user", "content": production_plan.MANUAL_EDIT_ENDED},
+        {"role": "assistant", "content": "反映済みです。"},
+    ]
+    request, reply = production_suggest.last_exchange(messages)
+    assert request["content"] == "案Bで進めて" and reply == "反映済みです。"

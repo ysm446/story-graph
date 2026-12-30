@@ -254,7 +254,7 @@ class ProductionRun:
             self.paused = paused
             self.epoch += 1
             self.history.append({"role": "user", "content":
-                "手動編集に切り替えました。" if paused else "手動編集を終えました。最新の本文と接続を読み直し、手動の変更を尊重して続きを進めてください。"})
+                production_plan.MANUAL_EDIT_STARTED if paused else production_plan.MANUAL_EDIT_ENDED})
             self.store.save_chat_messages(self.chat_id, self.history)
 
     def check_epoch(self, epoch):
