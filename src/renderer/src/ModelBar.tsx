@@ -247,16 +247,18 @@ export default function ModelBar({ refreshKey }: { refreshKey: number }): React.
   useEffect(() => {
     let cancelled = false
     let timer: ReturnType<typeof setTimeout> | null = null
-    const poll = async (): Promise<void> => {
+    // 問い合わせの列の番号。応答を待っている間に始め直したら、前の列はそこで終える(二重に回り続けない)
+    let current = 0
+    const poll = async (run: number): Promise<void> => {
       let interval = 4000
       // ウィンドウが隠れている間は問い合わせない(戻ったときに visibilitychange で再開)
       if (document.visibilityState === 'hidden') {
-        timer = setTimeout(() => void poll(), interval)
+        timer = setTimeout(() => void poll(run), interval)
         return
       }
       try {
         const s = await api.llmStatus()
-        if (!cancelled) {
+        if (!cancelled && run === current) {
           setHealthy(s.healthy)
           setAutoLoading(s.loading)
           setAutoLoadingPath(s.model_path)
@@ -266,20 +268,23 @@ export default function ModelBar({ refreshKey }: { refreshKey: number }): React.
         }
         if (s.loading) interval = 1500
       } catch {
-        if (!cancelled) {
+        if (!cancelled && run === current) {
           setHealthy(false)
           setAutoLoading(false)
         }
       }
-      if (!cancelled) timer = setTimeout(() => void poll(), interval)
+      if (!cancelled && run === current) timer = setTimeout(() => void poll(run), interval)
+    }
+    const restart = (): void => {
+      if (timer) clearTimeout(timer)
+      current += 1
+      void poll(current)
     }
     const onVisible = (): void => {
-      if (document.visibilityState !== 'visible' || cancelled) return
-      if (timer) clearTimeout(timer)
-      void poll()
+      if (document.visibilityState === 'visible' && !cancelled) restart()
     }
     document.addEventListener('visibilitychange', onVisible)
-    void poll()
+    restart()
     return () => {
       cancelled = true
       if (timer) clearTimeout(timer)
