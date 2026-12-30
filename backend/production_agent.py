@@ -203,6 +203,12 @@ class NodeVersions:
         self.library = (store.list_characters(), store.list_places(), store.list_setting_documents())
         self.chapters = [tuple(row) for row in store.conn.execute("SELECT id,title FROM groups ORDER BY id")]
 
+    def update_node(self, store, node_id):
+        """アプリ自身が書いたシーン 1 つだけ、いまの内容を版として覚え直す。"""
+        node = next((n for n in store.graph()["nodes"] if n["id"] == node_id), None)
+        if node is not None:
+            self.nodes[node_id] = {k: node.get(k) for k in CONTENT_FIELDS}
+
     def check(self, store, args):
         current = NodeVersions(store)
         if self.chapters != current.chapters:
@@ -1394,6 +1400,9 @@ async def stream(store: Store, base_url: str, chat_id: str | None, message: str,
                                 if await infer_and_record(store, base_url, payload, args):
                                     operation.update(inferred=payload["inferred"], scene=payload["scene"])
                                     change["inferred"] = payload["inferred"]
+                                    # 推測で書いた値を作者の編集と取り違えると、同じ応答の残りの操作が止まる
+                                    versions.update_node(store, payload["node_id"])
+                                    recent_results[:] = refresh_reads(store, recent_results, ctx_size)
                                     store.save_chat_messages(chat_id, history)
                                     save_checkpoint("running")
                             yield _sse({"changed": operation})

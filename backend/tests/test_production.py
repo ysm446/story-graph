@@ -2099,3 +2099,29 @@ def test_rereading_after_manual_edit_returns_the_edited_text(store, monkeypatch)
     monkeypatch.setattr(llm, "chat_stream_tools", model)
     run(collect(store, True))
     assert "作者が手で直した本文" in prompts[3] and "村を出る" not in prompts[3]
+
+
+def test_inferred_setting_does_not_block_the_rest_of_the_response(store, monkeypatch):
+    """1 つの応答で「シーンの追加」と「前後のシーンの編集」が来たとき、追加のあとの推測で 2 つ目を止めない。"""
+    store.create_place({"id": "port", "name": "港"})
+
+    async def suggest(s, base_url, node_id, beat, field, **kwargs):
+        if field == "elapsed":
+            return {"found": True, "elapsed_unit": "day", "elapsed_count": 2, "label": "2日後", "evidence": "二日後"}
+        return {"found": True, "location": "port", "label": "港", "evidence": "港"}
+
+    monkeypatch.setattr(generation, "suggest_scene_setting", suggest)
+    both = {"content": "", "tool_calls": [
+        *call("insert_scene", {"after_id": "first", "title": "港", "beat": "二日後、アヤは港に着いた。", "cast": ["aya"],
+                               "reason": "追加"})["tool_calls"],
+        *call("update_scene", {"node_id": "last", "beat": "村に戻る。灯りが見えた。", "reason": "続き"})["tool_calls"]]}
+    responses = iter([both, {"content": "終わり"}])
+
+    async def model(messages, **kwargs):
+        yield "done", next(responses)
+
+    monkeypatch.setattr(llm, "chat_stream_tools", model)
+    events = run(collect(store, True))
+    assert [e["changed"]["action"] for e in events if "changed" in e] == ["insert_scene", "update_scene"]
+    assert not any("tool_error" in e for e in events)
+    assert store.get_node("last")["beat"] == "村に戻る。灯りが見えた。"
