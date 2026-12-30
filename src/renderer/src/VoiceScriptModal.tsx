@@ -58,11 +58,14 @@ export default function VoiceScriptModal({
   }, [render.id])
 
   // 閉じて開き直した間に「話者と感情を付ける」が終わると、結果は前の画面に届いて捨てられる。
-  // 処理中→終了の切り替わりを見て、サーバーに保存された台本を読み直す
+  // 処理中→終了の切り替わりを見て、サーバーに保存された台本を読み直す。
+  // 失敗・中止でもここを通るので、保存していない手直しがあれば読み直さない(手直しが消える)
+  const dirtyRef = useRef(dirty)
+  dirtyRef.current = dirty
   const wasAnnotating = useRef(annotating)
   useEffect(() => {
-    if (wasAnnotating.current && !annotating) {
-      api.voiceScript(render.id).then((s) => { if (openRef.current) apply(s) }).catch(() => undefined)
+    if (wasAnnotating.current && !annotating && !dirtyRef.current) {
+      api.voiceScript(render.id).then((s) => { if (openRef.current && !dirtyRef.current) apply(s) }).catch(() => undefined)
     }
     wasAnnotating.current = annotating
   }, [annotating, render.id])
