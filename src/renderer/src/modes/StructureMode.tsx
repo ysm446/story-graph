@@ -1670,18 +1670,25 @@ function StructureModeInner({
   const externalActivity = useExternalActivity()
   const externalTarget = externalActivity.active?.target ?? null
   const externalFollowKey = externalActivity.follow && externalTarget ? `${externalTarget.kind}:${externalTarget.id}` : null
+  // 作ったばかりのシーン・章は、対象の知らせのほうが一覧の読み直しより先に届く。一覧に現れるまで追わずに待つ
+  const externalTargetListed =
+    externalTarget?.kind === 'scene'
+      ? graphNodes.some((n) => n.id === externalTarget.id)
+      : externalTarget?.kind === 'chapter'
+        ? groups.some((g) => g.id === externalTarget.id)
+        : true
   const externalFollowed = useRef<string | null>(null)
   useEffect(() => {
     if (!externalFollowKey || !externalTarget) {
       externalFollowed.current = null
       return
     }
-    if (externalFollowed.current === externalFollowKey) return
+    if (externalFollowed.current === externalFollowKey || !externalTargetListed) return
     if (productionLocked || productionManual || workspace.libraryDirty.current || beatDraftCache.size > 0 || sceneWindowOpen.current) return
     externalFollowed.current = externalFollowKey
     followProductionTarget({ kind: externalTarget.kind, id: externalTarget.id })
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [externalFollowKey, externalActivity.active?.seq])
+  }, [externalFollowKey, externalActivity.active?.seq, externalTargetListed])
 
   // ← → で章をまたいで移るときの切り替えの動き(2026-10-20 ユーザー要望)。
   // 章に入る / 全体に戻るときと同じく、切り替えた瞬間はカード群を隠し、移った先のシーンが描けたら
