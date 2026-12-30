@@ -13,7 +13,7 @@ from node_operations import atomic_store, _check_connections
 class CopiedEvent(BaseModel):
     id: str
     type: str
-    source: Literal["user", "llm"] = "user"
+    source: Literal["user", "llm", "external"] = "user"
     payload: dict[str, Any]
 
 

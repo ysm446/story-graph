@@ -189,3 +189,11 @@ def test_api_duplicate_chapter(store, monkeypatch):
             assert (await client.post(f"/groups/{group['id']}/duplicate", json={"title": "案4"})).status_code == 409
             assert store.graph() == before
     asyncio.run(check())
+
+
+def test_paste_keeps_events_written_by_an_external_llm(store):
+    """外部の LLM(MCP)が書いたイベントは source が "external"。貼り付けの入力で断らず、出どころも保つ。"""
+    store.replace_events("a", [
+        {"id": "ext", "type": "memory_add", "source": "external", "payload": {"char": "aya", "content": "外の約束"}}])
+    ids = clipboard.paste(store, copied(store))["node_ids"]
+    assert store.get_node(ids[0])["events"][0]["source"] == "external"
