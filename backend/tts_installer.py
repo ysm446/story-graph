@@ -116,9 +116,18 @@ def _install_size(path: Path, marker: dict[str, Any]) -> int:
     return _size_cache[key]
 
 
+def _install_marker(path: Path) -> dict[str, Any] | None:
+    return _read_marker(path) if path.is_dir() else None
+
+
+def is_installed(engine_id: str, settings: dict[str, str] | None = None) -> bool:
+    """インストール済みか。status と違って容量を数えない(初回は数秒かかる)ので、イベントループの上で呼べる。"""
+    return _install_marker(install_dir(engine_id, settings)) is not None
+
+
 def status(engine_id: str, settings: dict[str, str] | None = None) -> dict[str, Any]:
     path = install_dir(engine_id, settings)
-    marker = _read_marker(path) if path.is_dir() else None
+    marker = _install_marker(path)
     external = is_external(engine_id, settings)
     return {
         "installed": marker is not None,

@@ -110,7 +110,7 @@ class TtsManager:
             return await self._start(engine, settings)
 
     async def _start(self, engine: dict[str, Any], settings: dict[str, str]) -> str:
-        if not tts_installer.status(engine["id"], settings)["installed"]:
+        if not tts_installer.is_installed(engine["id"], settings):
             raise RuntimeError(
                 f"{engine.get('label', engine['id'])} がインストールされていません。"
                 "設定 →「音声読み上げ」からインストールするか、起動済みの TTS サーバーの URL を設定してください。"
