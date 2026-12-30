@@ -112,15 +112,18 @@ function shrinkImage(url: string): Promise<Blob | 'original' | null> {
 }
 
 /** サムネイルが未生成の挿絵付きノードを 1 件ずつ埋める。
- *  同時に走らせない(デコードを重ねない)。1 件でも作れたら true を返す。 */
-export async function backfillThumbs(nodes: StoryNode[]): Promise<boolean> {
-  if (running) return false
+ *  同時に走らせない(デコードを重ねない)。1 件でも作れたら true を返す。
+ *  paused: 制作中は書き込みが断られるので始めず、途中で制作が始まったら残りを次の機会に回す
+ *  (断られたものを「作れなかった」と覚えると、アプリを開き直すまで作られない)。 */
+export async function backfillThumbs(nodes: StoryNode[], paused: () => boolean): Promise<boolean> {
+  if (running || paused()) return false
   const targets = nodes.filter((n) => !!n.image_path && !n.thumb_path && !failed.has(failKey(n)))
   if (targets.length === 0) return false
   running = true
   let created = false
   try {
     for (const node of targets) {
+      if (paused()) break
       const url = assetUrl(node.image_path)
       if (!url) continue
       const isVideo = isVideoAsset(node.image_path)
@@ -142,6 +145,7 @@ export async function backfillThumbs(nodes: StoryNode[]): Promise<boolean> {
         }
         created = true
       } catch {
+        if (paused()) break
         failed.add(failKey(node)) // 保存に失敗したら諦める(次回開いたときに再試行)
       }
     }

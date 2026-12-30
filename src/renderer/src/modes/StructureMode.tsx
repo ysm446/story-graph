@@ -292,11 +292,13 @@ function StructureModeInner({
 
   // 挿絵のサムネイルを埋める(未生成のものだけ、1 件ずつ)。
   // 生成できたら reload して、カードを原画 / <video> からサムネイルの <img> に切り替える
+  const productionLockedRef = useRef(productionLocked)
+  productionLockedRef.current = productionLocked
   useEffect(() => {
-    void backfillThumbs(graphNodes).then((created) => {
+    void backfillThumbs(graphNodes, () => productionLockedRef.current).then((created) => {
       if (created) void reload()
     })
-  }, [graphNodes, reload])
+  }, [graphNodes, reload, productionLocked])
 
   // 設定(ミニマップ表示 / 質問候補の自動生成)を読み込む。settingsVersion は
   // 設定ポップアップを閉じたときに変わるので、そこで変更が反映される
