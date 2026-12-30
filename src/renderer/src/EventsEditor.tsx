@@ -530,9 +530,10 @@ export default function EventsEditor({
     }
     return steps
   }, [beforeState, node.events])
-  shownNodeId.current = node.id
-  // タブを離れたら、どのシーンも映していない
-  useEffect(() => () => { shownNodeId.current = '' }, [])
+  useEffect(() => {
+    shownNodeId.current = node.id
+    return () => { shownNodeId.current = '' } // タブを離れたら、どのシーンも映していない
+  }, [node.id])
 
   // 検証結果とエラーは直前に見ていたシーンのものなので、切り替えたら捨てる
   useEffect(() => {
