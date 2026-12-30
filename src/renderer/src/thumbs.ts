@@ -133,6 +133,8 @@ export async function backfillThumbs(nodes: StoryNode[], paused: () => boolean):
         continue
       }
       try {
+        // 作っている間に挿絵が差し替わっていたら捨てる(新しい挿絵のカードに前の絵が残る)
+        if ((await api.getNode(node.id)).image_path !== node.image_path) continue
         if (result === 'original') {
           // 縮小が要らない画像は原画をサムネイルとして登録する(次回から対象外になる)
           await api.setNodeThumb(node.id, node.image_path)
