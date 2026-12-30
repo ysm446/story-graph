@@ -2194,7 +2194,7 @@ with zipfile.ZipFile(sys.argv[1]) as zf:
   await assert(`(() => {const canvas=document.querySelector('.react-flow').getBoundingClientRect(); const detail=[...document.querySelectorAll('aside')].find(e=>e.textContent.includes('清書') && e.getClientRects().length).getBoundingClientRect(); const chat=document.querySelector(${JSON.stringify(productionInput)}).getBoundingClientRect(); return detail.y >= canvas.bottom - 1 && chat.x > detail.right; })()`, '詳細欄はキャンバス下、チャットは右')
   await click('資料庫')
   await assert(`document.querySelector(${JSON.stringify(productionInput)}).value === '会話の下書きを保持する検証'`, '資料庫へ切り替えても制作の下書きを保持')
-  await assert(`(() => {const buttons=[...document.querySelectorAll('nav[aria-label="資料の種類と一覧"] button[aria-expanded]')];return buttons.length===3 && buttons[0].textContent.includes('キャラクター') && buttons[1].textContent.includes('場所') && buttons[2].textContent.includes('設定資料');})()`, '資料の種類はキャラクター・場所・設定資料の順に縦に並ぶ')
+  await assert(`(() => {const buttons=[...document.querySelectorAll('nav[aria-label="資料の種類と一覧"] button[aria-expanded]')];return buttons.length===4 && buttons[0].textContent.includes('キャラクター') && buttons[1].textContent.includes('場所') && buttons[2].textContent.includes('設定資料') && buttons[3].textContent.includes('声');})()`, '資料の種類はキャラクター・場所・設定資料・声の順に縦に並ぶ')
   await js(`document.querySelector('[aria-controls="library-characters"]').click()`)
   await pause(100)
   await assert(`document.querySelector('#library-characters').hidden && !document.querySelector('#library-places').hidden`, '種類の一覧を独立して折りたためる')
