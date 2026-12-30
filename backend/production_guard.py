@@ -42,6 +42,11 @@ def _signature(name, args, *, drop=()):
                                    sort_keys=True, ensure_ascii=False)
 
 
+def _applied_target(payload):
+    """確定した変更の対象(シーン・章・資料の ID)。"""
+    return (payload.get("node_id") or payload.get("entity_id")) if isinstance(payload, dict) else None
+
+
 def error_guidance(name: str, message: str) -> str:
     """同じエラーを繰り返したときに添える、具体的な直し方。"""
     if "保護" in message or "変更範囲外" in message or "範囲外" in message:
@@ -120,6 +125,11 @@ class RunMonitor:
                 "notice": "この変更はすでに保存済みです(再実行していません)。実行記録と保存後の本文を根拠に、次の作業へ進むか完了を報告してください"}
 
     def note_applied(self, name, args, payload):
+        # 同じ対象に別の変更が入ったら、前の変更は「保存済み」ではなくなる(A → B → A と戻す操作を止めない)
+        target = _applied_target(payload)
+        for key in [k for k, v in self.applied.items() if target is not None and _applied_target(v) == target]:
+            del self.applied[key]
+            self.applied_repeats.pop(key, None)
         self.applied[_signature(name, args, drop=("reason",))] = payload
         self.reset_reads()
         node_id = payload.get("node_id") if isinstance(payload, dict) else None

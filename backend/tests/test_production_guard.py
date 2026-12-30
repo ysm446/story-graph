@@ -558,3 +558,14 @@ def test_second_insert_of_the_same_scene_is_rejected(store, monkeypatch):
     assert len(errors) == 1 and "同じ内容のシーンが既にあります" in errors[0]
     assert sum(1 for n in store.graph()["nodes"] if n.get("title") == "約束の記憶") == 1
     assert done(events)["outcome"] == "completed" and done(events)["changes"] == 1
+
+
+def test_going_back_to_an_earlier_text_is_not_a_repeat(store, monkeypatch):
+    """A → B → A。間に別の変更が入ったので、2 回目の A は「適用済み」ではなく書き込む。続けて送った A は反復。"""
+    a = call("update_scene", {"node_id": "first", "beat": "村を出る。朝霧の中だった。", "reason": "A"})
+    b = call("update_scene", {"node_id": "first", "beat": "村を出る。夕暮れだった。", "reason": "B"})
+    fake_llm(monkeypatch, [a, b, a, a, {"content": "終わり"}])
+    events = collect(store)
+    assert [e["changed"]["reason"] for e in events if "changed" in e] == ["A", "B", "A"]
+    assert store.get_node("first")["beat"] == "村を出る。朝霧の中だった。"
+    assert any("適用済み" in e.get("stage", "") for e in events)
