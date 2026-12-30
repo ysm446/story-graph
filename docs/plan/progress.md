@@ -1,7 +1,7 @@
 # progress — 進捗と注意点
 
 作成日時: 2026-07-24 22:38
-更新日時: 2026-12-30 19:17
+更新日時: 2026-12-30 19:30
 
 このファイルは **いまの状態・未完了の作業・注意点** だけを持つ(作業前に毎回読むので、短く保つ)。
 2026-11-16 に、それまでここに積んでいた作業の記録を分けた。
@@ -34,7 +34,7 @@
 - **ライブラリ方式を導入**(lm-graph 踏襲): ストーリーごとのフォルダに `story-graph.db` を置く。現在のライブラリと最近使ったライブラリは `%APPDATA%/story-graph/app.json`(Electron userData)に保存。ヘッダー右のドロップダウンで切替(切替時はレンダラをリロード)。デフォルトはリポジトリ内 `data/`。
 - `npm run dev` で Electron が起動し、FastAPI sidecar(ポート 8765〜自動探索)が自動 spawn される。
 - バックエンドは単体でも起動可能: `cd backend && ../.venv/Scripts/python.exe -m uvicorn app:app --port 8765`
-- テスト: `cd backend && ../.venv/Scripts/python.exe -m pytest tests/ -q`(2026-12-20 時点で 837 件、全て成功)
+- テスト: `cd backend && ../.venv/Scripts/python.exe -m pytest tests/ -q`(2026-12-30 時点で 927 件、全て成功)
 - モデルは **31B を主に使用**(12B は検証用。2026-08-11 ユーザー談)
 
 ## 未完了
@@ -371,9 +371,9 @@
 - **`.venv` に `mcp` が要る**(2026-12-19 に `backend/requirements.txt` へ足した)。別の PC では
   `.venv/Scripts/python.exe -m pip install -r backend/requirements.txt` を流し直す。無くてもアプリは動き、橋だけが起動しない。
 
-- **隔離 Electron の検証**(`scripts/check-workspace-ui.cjs`)は 2026-11-17 に最後まで通るよう直した(既定 85 項目)。画面を変えたら、関係する検証項目も同じ作業で直す(最初の不一致で止まり、後ろが走らなくなる)。`CHECK_KEEP_GOING=1` を付けると、止めずに不一致を全部拾える。
-- **バックエンドのテストは `STORY_GRAPH_LIBRARY` に `data/test/` の下を指定して走らせる。** 指定しないと、`import app` をするテストが
-  既定の `data/story-graph.db`(ユーザーのライブラリ)を開く。
+- **隔離 Electron の検証**(`scripts/check-workspace-ui.cjs`)は 2026-11-17 に最後まで通るよう直した(既定の検証は 2026-12-30 時点で 86 項目)。画面を変えたら、関係する検証項目も同じ作業で直す(最初の不一致で止まり、後ろが走らなくなる)。`CHECK_KEEP_GOING=1` を付けると、止めずに不一致を全部拾える。
+- **バックエンドのテストの隔離**: `backend/tests/conftest.py` が、ライブラリの行き先を `data/test/pytest-<時刻>` に変える(環境変数の指定は不要)。
+  `app.py` は import した時点でライブラリを開くので、`backend/tests` の外にテストを置くと効かず、既定の `data/story-graph.db` を開く。
 - **2026-09-06 レビューで直したが実機未確認のもの**: 構造モードの選択ハンドラの固定(`handleSelectionChange`)と
   リンク経由の選択を `focusNodeOnCanvas` / `focusWhenReady` に寄せた変更、Electron 終了時の `/comfy/stop`、
   CORS の絞り込み(dev の `http://localhost:<port>` と本番の `file://` / `null` Origin を許可)。
