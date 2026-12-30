@@ -324,6 +324,42 @@ def test_speak_uses_cache(store, tmp_path, monkeypatch):
     assert voice.clear_cache(tmp_path) == 1
 
 
+def test_same_line_synthesized_twice_at_once(store, tmp_path, monkeypatch):
+    """先読みと再生が同じ行を同時に頼んでも、書きかけのファイルを取り合って失敗しない。"""
+    async def fake_synth(base_url, body, timeout=300.0):
+        await asyncio.sleep(0.01)
+        return b"RIFF" * 20000
+
+    monkeypatch.setattr(tts, "synthesize", fake_synth)
+    engine = tts.get_engine("irodori")
+    book = voice.VoiceBook(store, {})
+    line = {"text": "こんにちは。", "kind": "dialogue"}
+
+    async def both():
+        return await asyncio.gather(*[voice.speak(book, engine, line, "http://x", tmp_path) for _ in range(4)])
+
+    for _ in range(10):
+        paths = asyncio.run(both())
+        assert len(set(paths)) == 1 and paths[0].read_bytes() == b"RIFF" * 20000
+        assert [f.name for f in tmp_path.iterdir()] == [paths[0].name]  # 書きかけを残さない
+        voice.clear_cache(tmp_path)
+
+
+def test_placing_audio_while_the_same_file_is_playing(tmp_path, monkeypatch):
+    path = tmp_path / "a.wav"
+
+    def locked(self, target):
+        raise PermissionError("使用中です")
+
+    monkeypatch.setattr(Path, "replace", locked)
+    with pytest.raises(PermissionError):
+        voice._place_audio(path, b"new")
+    assert list(tmp_path.iterdir()) == []
+    path.write_bytes(b"same")
+    voice._place_audio(path, b"same")
+    assert [f.name for f in tmp_path.iterdir()] == ["a.wav"]
+
+
 # ---- Step 2: 台本の保存・引き継ぎ・LLM での話者と感情 ---------------------------
 
 

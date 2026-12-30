@@ -15,6 +15,7 @@ import asyncio
 import hashlib
 import json
 import re
+import uuid
 from pathlib import Path
 from typing import Any
 
@@ -908,15 +909,24 @@ async def speak(
     if audio is None:
         return None
     name, body = audio
-    ext = name.rsplit(".", 1)[1]
     path = audio_dir / name
     if path.exists():
         return path
     data = await tts.synthesize(base_url, body)
-    tmp = path.with_suffix(f".{ext}.part")
-    await asyncio.to_thread(tmp.write_bytes, data)
-    await asyncio.to_thread(tmp.replace, path)
+    await asyncio.to_thread(_place_audio, path, data)
     return path
+
+
+def _place_audio(path: Path, data: bytes) -> None:
+    """別名で書いてから置く。同じ行の合成が同時に来る(先読みと再生など)ので、書きかけの名前は毎回変える。"""
+    tmp = path.with_name(f"{path.name}.{uuid.uuid4().hex}.part")
+    try:
+        tmp.write_bytes(data)
+        tmp.replace(path)
+    except OSError:
+        tmp.unlink(missing_ok=True)
+        if not path.exists():  # 先に置かれた分が再生中だと差し替えられない。名前が同じなら中身も同じ
+            raise
 
 
 # 掃除で消さない猶予。合成した直後(試聴の音声を返している最中など)のファイルを守る
