@@ -347,7 +347,8 @@ export default function ChatDrawer({
     observer.observe(el)
     observer.observe(panel)
     return () => observer.disconnect()
-  }, [autosizeInput])
+    // 閉じている間は何も描かない(要素が無い)ので、開いたときに見張り直す
+  }, [open, autosizeInput])
 
   // リングの色は lm-chat と同じ閾値(70% で警告、90% で危険)
 
@@ -857,7 +858,8 @@ export default function ChatDrawer({
   // 保存してから隣の ⟳ を押す流れ(ユーザー決定 2026-10-09)。以前は保存 = 送り直しだった
   const saveEditTurn = async (turn: number): Promise<void> => {
     const text = editText.trim()
-    if (!chatId || !text) return
+    // 返事を作っている間に会話を書き換えると、書き上がった返事の保存と打ち消し合う
+    if (!chatId || !text || busy) return
     try {
       setItems(buildDisplay((await chatApi.updateMessage(chatId, turn, text)).messages))
     } catch {
@@ -1156,9 +1158,9 @@ export default function ChatDrawer({
                             </button>
                             <button
                               onClick={() => void saveEditTurn(turn)}
-                              disabled={!editText.trim()}
+                              disabled={busy || !editText.trim()}
                               className="accent-action rounded-md border px-2.5 py-1 text-[12px] font-medium disabled:opacity-40"
-                              data-tip={editText.trim() ? '発言を直して保存します' : '発言が空です'}
+                              data-tip={busy ? '返事ができてから保存できます' : editText.trim() ? '発言を直して保存します' : '発言が空です'}
                             >
                               保存
                             </button>
