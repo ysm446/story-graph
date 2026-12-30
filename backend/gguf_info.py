@@ -65,7 +65,15 @@ def _read_value(f: BinaryIO, vtype: int) -> Any:
 
 
 def read_header(path: str | Path) -> tuple[dict[str, Any], dict[str, int]]:
-    """GGUF のメタデータ(キーと値)と、テンソルごとのバイト数を読む。
+    """GGUF のメタデータ(キーと値)と、テンソルごとのバイト数を読む。途中で切れたファイルは ValueError。"""
+    try:
+        return _read_header(path)
+    except (struct.error, OverflowError, MemoryError) as e:  # 長さの値が壊れていると、巨大な読み取りにもなる
+        raise ValueError(f"GGUF のヘッダーが途中で切れているか壊れています: {e}") from e
+
+
+def _read_header(path: str | Path) -> tuple[dict[str, Any], dict[str, int]]:
+    """read_header の中身。
     長い配列(語彙など)と文字列の配列は None にする。テンソルの大きさは、データ領域の中の
     オフセットの差から出す(量子化の型ごとの表を持たずに済む)"""
     p = Path(path)

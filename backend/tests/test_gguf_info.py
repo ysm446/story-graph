@@ -163,3 +163,18 @@ def test_vram_estimate_endpoint(tmp_path, monkeypatch):
 
     asyncio.run(check())
     store.conn.close()
+
+
+def test_truncated_header_is_a_value_error(tmp_path):
+    """ダウンロードの途中で切れた GGUF。設定画面の目安が 500 にならず、読めない理由を返せる。"""
+    full = tmp_path / "full.gguf"
+    write_gguf(full, GEMMA_LIKE, {"output.weight": 64})
+    data = full.read_bytes()
+    broken = tmp_path / "broken.gguf"
+    for size in (4, 20, 40, 100):
+        broken.write_bytes(data[:size])
+        with pytest.raises(ValueError, match="途中で切れているか"):
+            gguf_info.model_profile(broken)
+    broken.write_bytes(data[:24] + b"\xff" * 8 + data[32:])  # 文字列の長さが壊れている
+    with pytest.raises(ValueError):
+        gguf_info.model_profile(broken)
