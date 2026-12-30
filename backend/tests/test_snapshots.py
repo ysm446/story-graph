@@ -1,6 +1,7 @@
 """スナップショット(チェックポイント)— 保存・復元・世代管理(docs/design/snapshots.md)。"""
 
 import asyncio
+from pathlib import Path
 
 import pytest
 
@@ -35,6 +36,22 @@ def test_create_list_delete(store, tmp_path):
     assert snapshots.delete(store, snap["id"]) is True
     assert snapshots.list_snapshots(store) == []
     assert snapshots.delete(store, "nonexistent") is False
+
+
+def test_interrupted_index_write_keeps_the_list(store, monkeypatch):
+    """一覧の書き込みが途中で落ちても、それまでのスナップショットは一覧に残る。"""
+    snap = snapshots.create(store, "先に撮った分")
+    real = Path.write_text
+
+    def crash(self, data, *args, **kwargs):
+        real(self, data[:10], *args, **kwargs)
+        raise OSError("ディスクがいっぱいです")
+
+    with monkeypatch.context() as m:
+        m.setattr(Path, "write_text", crash)
+        with pytest.raises(OSError):
+            snapshots.create(store, "書いている途中で落ちた分")
+    assert [e["id"] for e in snapshots.list_snapshots(store)] == [snap["id"]]
 
 
 def test_restore_roundtrip(store):

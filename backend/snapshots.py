@@ -51,9 +51,11 @@ def _load_index(root: str) -> list[dict[str, Any]]:
 
 def _save_index(root: str, entries: list[dict[str, Any]]) -> None:
     _snapshot_dir(root).mkdir(parents=True, exist_ok=True)
-    _index_path(root).write_text(
-        json.dumps(entries, ensure_ascii=False, indent=2), encoding="utf-8"
-    )
+    # 書きかけで落ちると一覧が全部読めなくなるので、別名で書いてから差し替える
+    target = _index_path(root)
+    temp = target.with_suffix(".tmp")
+    temp.write_text(json.dumps(entries, ensure_ascii=False, indent=2), encoding="utf-8")
+    os.replace(temp, target)
 
 
 def _snapshot_path(root: str, snap_id: str) -> Path:
