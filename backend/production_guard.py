@@ -102,7 +102,7 @@ class RunMonitor:
         self.reads.setdefault(key, {"count": 1, "payload": None})["payload"] = payload
 
     def reset_reads(self):
-        """確定した変更の後は本文が変わるので、読み直しを反復と数えない。"""
+        """確定した変更や手動編集の後は本文が変わるので、読み直しを反復と数えない(前回の結果も返さない)。"""
         self.reads.clear()
 
     # ---- 適用済み操作の反復 ----

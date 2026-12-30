@@ -2080,3 +2080,22 @@ def test_the_approved_proposal_reaches_the_executing_step_in_full(store):
     # 作業中の報告が 12 件を超えても、案は残る
     later = history + [{"role": "assistant", "content": f"報告{i}"} for i in range(14)]
     assert sent(later)[0] == proposal and len(sent(later)) == 13
+
+
+def test_rereading_after_manual_edit_returns_the_edited_text(store, monkeypatch):
+    """手動編集の前に読んだシーンを読み直したら、控えた古い結果ではなく、直した後の本文を返す。"""
+    read = call("get_beats", {"node_ids": ["first"]})
+    prompts = []
+
+    async def model(messages, **kwargs):
+        prompts.append(json.dumps(messages, ensure_ascii=False))
+        if len(prompts) == 2:
+            active = production.gate.run
+            active.set_paused(True)
+            node_operations.update(store, "first", {"beat": "作者が手で直した本文"})
+            active.set_paused(False)
+        yield "done", read if len(prompts) in (1, 3) else {"content": "終わり"}
+
+    monkeypatch.setattr(llm, "chat_stream_tools", model)
+    run(collect(store, True))
+    assert "作者が手で直した本文" in prompts[3] and "村を出る" not in prompts[3]

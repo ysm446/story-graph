@@ -1103,12 +1103,18 @@ async def stream(store: Store, base_url: str, chat_id: str | None, message: str,
         step_limit = production_plan.step_budget(plan)
         groups = initial_groups(message, selection, view, plan) if execute else None
         ctx_size = await llm.server_ctx(base_url)
+
+        def forget_reads():
+            # 作者が手で直した。直近の取得結果も、同じ取得に前回の結果を返すための控えも古い
+            recent_results.clear()
+            monitor.reset_reads()
+
         run.ready = True
         yield _sse({"manual_edit_ready": execute})
         previous_epoch = run.epoch
         for step in range(step_limit):
             if run.paused or run.epoch != previous_epoch:
-                recent_results.clear()
+                forget_reads()
             while run.paused:
                 await asyncio.sleep(0.1)
             epoch = run.epoch
@@ -1174,7 +1180,7 @@ async def stream(store: Store, base_url: str, chat_id: str | None, message: str,
                 elif kind == "done":
                     result = value
             if run.paused or run.epoch != epoch:
-                recent_results.clear()
+                forget_reads()
                 yield _sse({"response_end": True, "stage": "手動編集の終了を待ち、最新の構成を読み直します…", "active_node": None})
                 continue
             if run.pending:
@@ -1410,7 +1416,7 @@ async def stream(store: Store, base_url: str, chat_id: str | None, message: str,
                         else:
                             monitor.note_success()
                 except ManualEditPending as e:
-                    recent_results.clear()
+                    forget_reads()
                     history.append({"role": "assistant", "content": str(e)})
                     store.save_chat_messages(chat_id, history)
                     yield _sse({"tool_error": str(e), "active_node": None})
