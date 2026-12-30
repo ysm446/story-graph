@@ -300,3 +300,55 @@ def test_github_connection_failure_is_explained(monkeypatch):
     )
     with pytest.raises(RuntimeError, match="GitHub に接続できませんでした"):
         asyncio.run(installer_common.fetch_github_releases("https://example.com", lambda r: r, per_page=1, user_agent="t"))
+
+
+@pytest.mark.parametrize("name", ["llama", "comfy", "tts"])
+def test_changed_url_restarts_the_spawned_server(name, monkeypatch):
+    """起動したあとに設定の接続先を変えたら、前の URL のサーバーを待ち続けず、新しい URL で起こし直す。
+    同じ URL で起動中なら待つ。外部のサーバーに繋がったことで取り違えない。"""
+    import comfy
+    import comfy_manager
+    import llama_manager
+    import managed_process
+    import tts
+    import tts_manager
+
+    manager, key, health_module, start = {
+        "llama": (llama_manager.LlamaManager, "llm_base_url", llm, "start"),
+        "comfy": (comfy_manager.ComfyManager, "comfy_base_url", comfy, "start"),
+        "tts": (tts_manager.TtsManager, "tts_base_url", tts, "_start"),
+    }[name]
+    old, new, external = (f"http://127.0.0.1:{port}" for port in (59001, 59002, 59003))
+    log = []
+
+    class FakeProc:
+        def poll(self):
+            return None
+
+    async def health(url, *args, **kwargs):
+        return url == external
+
+    async def wait(*args, **kwargs):
+        log.append("wait")
+        return True
+
+    mgr = manager()
+    mgr.proc = FakeProc()
+    if name == "tts":
+        mgr.engine_id, mgr.base_url = tts.resolve_engine_id({}), old
+    else:
+        mgr.base_url = mgr._proc_url = old
+
+    async def started(*args):
+        log.append("start")
+        return new
+
+    monkeypatch.setattr(health_module, "health", health)
+    monkeypatch.setattr(managed_process, "wait_healthy", wait)
+    monkeypatch.setattr(managed_process, "kill_tree", lambda proc: log.append("kill"))
+    monkeypatch.setattr(mgr, start, started)
+
+    assert asyncio.run(mgr.ensure_running({key: external})) == external and log == []
+    assert asyncio.run(mgr.ensure_running({key: old})) == old and log == ["wait"]
+    log.clear()
+    assert asyncio.run(mgr.ensure_running({key: new})) == new and log == ["kill", "start"]

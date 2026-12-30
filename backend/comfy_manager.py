@@ -41,6 +41,7 @@ class ComfyManager:
     def __init__(self) -> None:
         self.proc: subprocess.Popen | None = None
         self.base_url: str | None = None
+        self._proc_url: str | None = None  # 起動したサーバーの URL(base_url は外部のサーバーを見つけたときも変わる)
         self._lock = asyncio.Lock()
 
     def status(self) -> dict:
@@ -57,9 +58,11 @@ class ComfyManager:
                 self.base_url = base_url
                 return base_url
             if self.proc is not None and self.proc.poll() is None:
-                if await self._wait_healthy(base_url, 120):
-                    return base_url
-                raise RuntimeError("ComfyUI が応答しません(起動待ちタイムアウト)")
+                if self._proc_url == base_url:
+                    if await self._wait_healthy(base_url, 120):
+                        return base_url
+                    raise RuntimeError("ComfyUI が応答しません(起動待ちタイムアウト)")
+                await self.stop_async()  # 起動したあとに設定の URL が変わった。新しい URL で起こし直す
             return await self.start(settings)
 
     async def start(self, settings: dict[str, str]) -> str:
@@ -95,7 +98,7 @@ class ComfyManager:
             stderr=subprocess.DEVNULL,
             creationflags=managed_process.NO_WINDOW,
         )
-        self.base_url = base_url
+        self.base_url = self._proc_url = base_url
         if not await self._wait_healthy(base_url, 180):
             await self.stop_async()  # taskkill + wait でイベントループを塞がない
             raise RuntimeError("ComfyUI のヘルスチェックがタイムアウトしました")

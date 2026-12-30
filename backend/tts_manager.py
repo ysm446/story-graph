@@ -102,11 +102,11 @@ class TtsManager:
             if await tts.health(base_url, health_path):
                 return base_url
             if self.proc is not None and self.proc.poll() is None:
-                if self.engine_id == engine["id"]:
+                if self.engine_id == engine["id"] and self.base_url == base_url:
                     if await self._wait_healthy(base_url, health_path, engine.get("startup_timeout_sec", 600)):
                         return base_url
                     raise RuntimeError("TTS サーバーが応答しません(起動待ちタイムアウト)")
-                await self.stop_async()  # 別のエンジンが動いていたら入れ替える
+                await self.stop_async()  # 別のエンジンや、変わる前の URL で動いていたら入れ替える
             return await self._start(engine, settings)
 
     async def _start(self, engine: dict[str, Any], settings: dict[str, str]) -> str:

@@ -49,6 +49,7 @@ class LlamaManager:
     def __init__(self) -> None:
         self.proc: subprocess.Popen | None = None
         self.base_url: str | None = None
+        self._proc_url: str | None = None  # 起動したサーバーの URL(base_url は外部のサーバーを見つけたときも変わる)
         self.model_path: str | None = None
         # spawn に使った exe。インストール済みビルドの削除可否の判定に使う
         self.server_path: str | None = None
@@ -77,10 +78,12 @@ class LlamaManager:
                 self.base_url = base_url
                 return base_url
             if self.proc is not None and self.proc.poll() is None:
-                # spawn 済みだがまだ起動中
-                if await self._wait_healthy(base_url, 60):
-                    return base_url
-                raise RuntimeError("llama-server が応答しません(起動待ちタイムアウト)")
+                if self._proc_url == base_url:
+                    # spawn 済みだがまだ起動中
+                    if await self._wait_healthy(base_url, 60):
+                        return base_url
+                    raise RuntimeError("llama-server が応答しません(起動待ちタイムアウト)")
+                await self.stop_async()  # 起動したあとに設定の URL が変わった。新しい URL で起こし直す
             return await self.start(settings)
 
     async def switch(self, settings: dict[str, str]) -> str:
@@ -151,7 +154,7 @@ class LlamaManager:
             creationflags=managed_process.NO_WINDOW,
         )
         self.model_path = model_path
-        self.base_url = base_url
+        self.base_url = self._proc_url = base_url
         self.server_path = server_path
         if not await self._wait_healthy(base_url, 180):
             await self.stop_async()  # taskkill + wait でイベントループを塞がない
