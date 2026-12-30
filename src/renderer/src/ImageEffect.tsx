@@ -116,6 +116,8 @@ export function ImageEffectModal({
 
   useEffect(() => {
     onBusyChange(phase !== null)
+    // 「決定」では処理中のままウインドウが閉じる。戻しておかないと、次に開いた生成ウインドウで切り替えが押せない
+    return () => onBusyChange(false)
   }, [phase])
   useEffect(() => () => abortRef.current?.abort(), [])
 
