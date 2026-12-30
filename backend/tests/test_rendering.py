@@ -421,3 +421,23 @@ def test_render_after_chapter_boundary_sees_chapter_digest_in_before_state(store
     assert "アヤの記憶: 第一章の要約記憶" in before_block
     assert "生の記憶" not in before_block
     assert "## このシーンで起きる変化" not in user
+
+
+@pytest.mark.parametrize("change", ["none", "upstream", "voice"])
+def test_render_is_stale_when_its_material_changes_while_streaming(store, monkeypatch, change):
+    """清書を書いている間に、前のシーンのイベントや人物の口調が変わったら「要更新」で保存する。"""
+    first, second = store.canon_path()[:2]
+    char = store.get_node(second)["cast"][0]
+
+    async def fake_stream(messages, **kwargs):
+        yield "本文"
+        if change == "upstream":
+            store.replace_events(first, [
+                {"type": "fact_set", "payload": {"scope": "char", "char": char, "key": "location", "value": "変更後"}}])
+        elif change == "voice":
+            store.update_character(char, {"voice": "変更後の口調"})
+
+    monkeypatch.setattr(llm_mod, "chat_stream", fake_stream)
+    preset = store.list_presets()[0]
+    collect_sse(rendering.render_stream(store, "http://fake", [second], preset["id"], None))
+    assert bool(store.latest_render(second, preset["id"], None)["stale"]) is (change != "none")

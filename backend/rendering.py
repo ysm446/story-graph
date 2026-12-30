@@ -396,6 +396,8 @@ async def render_stream(
             edited = current["updated_at"] != node["updated_at"] or [
                 (e["type"], e["payload"]) for e in current["events"]
             ] != [(e["type"], e["payload"]) for e in node["events"]]
+            # 前のシーンのイベントや人物・場所の設定が変わったときは、同じ材料から組み直すと分かる
+            edited = edited or build_render_messages(store, current, preset, pov_char, prev_tail, chars) != messages
             # 統計はチャットの meta と同じ形に整えて保存する(UI の StatsLine を共用)。
             # 送った messages も控えとして丸ごと保存し、清書タブから確認できるようにする
             meta = _render_stats(raw_stats)
