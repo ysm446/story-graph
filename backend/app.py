@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import re
 import sqlite3
 import uuid
 import zipfile
@@ -66,14 +67,16 @@ from llama_manager import LlamaManager, resolve_model_path
 from store import Store
 from tts_manager import TtsManager
 
+# 相手は Electron レンダラ(dev は http://localhost:<port>、本番は file:// で Origin が
+# "null")だけ。"*" だとブラウザで開いた任意のサイトからインストーラや設定を
+# 叩けてしまうので、それ以外の Origin にはプリフライトを通さない
+ALLOWED_ORIGINS = r"^(null|file://.*|https?://(localhost|127\.0\.0\.1)(:\d+)?)$"
+
 app = FastAPI(title="story-graph backend")
 app.add_middleware(production_agent.ProductionMiddleware)
 app.add_middleware(
     CORSMiddleware,
-    # 相手は Electron レンダラ(dev は http://localhost:<port>、本番は file:// で Origin が
-    # "null")だけ。"*" だとブラウザで開いた任意のサイトからインストーラや設定を
-    # 叩けてしまうので、それ以外の Origin にはプリフライトを通さない
-    allow_origin_regex=r"^(null|file://.*|https?://(localhost|127\.0\.0\.1)(:\d+)?)$",
+    allow_origin_regex=ALLOWED_ORIGINS,
     allow_methods=["*"],
     allow_headers=["*"],
 )
@@ -197,7 +200,11 @@ async def _http_error_rollback(request: Request, exc: StarletteHTTPException):
 @app.exception_handler(Exception)
 async def _unhandled_error_rollback(request: Request, exc: Exception):
     store.rollback_quietly()
-    return JSONResponse(status_code=500, content={"detail": f"{type(exc).__name__}: {exc}"})
+    # この応答は CORSMiddleware の外側で作られ、許可のヘッダーが付かない。付けないと、画面には
+    # 理由の代わりに「Failed to fetch」だけが届く
+    origin = request.headers.get("origin", "")
+    headers = {"Access-Control-Allow-Origin": origin, "Vary": "Origin"} if re.fullmatch(ALLOWED_ORIGINS, origin) else None
+    return JSONResponse(status_code=500, content={"detail": f"{type(exc).__name__}: {exc}"}, headers=headers)
 
 
 # store の例外を API の応答に変える: KeyError → 404、ValueError → 400。

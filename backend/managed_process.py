@@ -40,7 +40,7 @@ async def http_ok(url: str, timeout: float = 2.0) -> bool:
         async with http_client(timeout=httpx.Timeout(timeout, connect=0.5)) as client:
             res = await client.get(url)
             return res.status_code == 200
-    except (httpx.HTTPError, OSError):
+    except (httpx.HTTPError, httpx.InvalidURL, OSError):  # InvalidURL = 設定の URL の書き間違い
         return False
 
 

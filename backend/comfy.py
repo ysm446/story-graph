@@ -12,8 +12,9 @@ import asyncio
 import json
 import random
 import re
+from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Any
+from typing import Any, AsyncIterator
 
 import httpx
 
@@ -34,9 +35,19 @@ async def health(base_url: str, timeout: float = 2.0) -> bool:
     return await managed_process.http_ok(f"{base_url}/system_stats", timeout)
 
 
+@asynccontextmanager
+async def _client(base_url: str, timeout: float) -> AsyncIterator[httpx.AsyncClient]:
+    """ComfyUI への接続。繋がらない・途中で切れたのは、呼び出し側が理由として出せる RuntimeError にする。"""
+    try:
+        async with managed_process.http_client(timeout=timeout) as client:
+            yield client
+    except (httpx.HTTPError, httpx.InvalidURL, OSError) as e:
+        raise RuntimeError(f"ComfyUI と通信できませんでした({base_url}): {str(e) or type(e).__name__}") from e
+
+
 async def list_models(base_url: str, folder: str = "checkpoints") -> list[str]:
     """`/models/{folder}` — そのフォルダで ComfyUI が見つけているファイル名(サブフォルダ込み)。"""
-    async with managed_process.http_client(timeout=10.0) as client:
+    async with _client(base_url, 10.0) as client:
         res = await client.get(f"{base_url}/models/{folder}")
         if res.status_code != 200:
             raise RuntimeError(f"モデル一覧の取得に失敗しました (HTTP {res.status_code})")
@@ -301,7 +312,7 @@ def build_edit_workflow(
 async def upload_image(base_url: str, data: bytes, name: str) -> str:
     """参照画像を ComfyUI の input フォルダへ置き、LoadImage で使う名前を返す。
     同名は上書き(名前は assets のファイル名 = uuid なので衝突しない)。"""
-    async with managed_process.http_client(timeout=60.0) as client:
+    async with _client(base_url, 60.0) as client:
         res = await client.post(
             f"{base_url}/upload/image",
             files={"image": (name, data, "image/png")},
@@ -351,8 +362,8 @@ async def _interrupt_shielded(base_url: str, prompt_id: str) -> None:
 
 async def run_workflow(base_url: str, workflow: dict[str, Any], *, timeout: float = 900.0) -> bytes:
     """ワークフローをキューに入れ、最初の出力画像のバイト列を返す。
-    キャンセル(asyncio.CancelledError)と時間切れでは生成を中断して GPU を解放する。"""
-    async with managed_process.http_client(timeout=30.0) as client:
+    キャンセル(asyncio.CancelledError)・時間切れ・通信の失敗では生成を中断して GPU を解放する。"""
+    async with _client(base_url, 30.0) as client:
         res = await client.post(f"{base_url}/prompt", json={"prompt": workflow, "client_id": CLIENT_ID})
         if res.status_code != 200:
             detail = res.text[:500]
@@ -401,6 +412,6 @@ async def run_workflow(base_url: str, workflow: dict[str, Any], *, timeout: floa
                         return v.content
                 if status.get("completed"):
                     raise RuntimeError("ComfyUI は完了しましたが画像が出力されませんでした")
-        except asyncio.CancelledError:
+        except (asyncio.CancelledError, httpx.HTTPError):
             await _interrupt_shielded(base_url, prompt_id)
             raise

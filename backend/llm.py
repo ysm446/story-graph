@@ -141,7 +141,7 @@ async def count_tokens(text: str, *, base_url: str, timeout: float = 10.0) -> in
             res = await client.post(f"{base_url}/tokenize", json={"content": text})
             res.raise_for_status()
             return len(res.json().get("tokens", []))
-    except (httpx.HTTPError, OSError, ValueError):
+    except (httpx.HTTPError, httpx.InvalidURL, OSError, ValueError):
         return None
 
 
@@ -155,7 +155,7 @@ async def server_ctx(base_url: str, timeout: float = 2.0) -> int | None:
             res = await client.get(f"{base_url}/props")
             res.raise_for_status()
             props = res.json()
-    except (httpx.HTTPError, OSError, ValueError):
+    except (httpx.HTTPError, httpx.InvalidURL, OSError, ValueError):
         return None
     n_ctx = (props.get("default_generation_settings") or {}).get("n_ctx") or props.get("n_ctx")
     return n_ctx if isinstance(n_ctx, int) and n_ctx > 0 else None

@@ -61,13 +61,16 @@ async def fetch_github_releases(api: str, build: Callable[[dict[str, Any]], dict
                                 follow_redirects: bool = False) -> list[dict[str, Any]]:
     """GitHub のリリース一覧を取り、下書きを除いて build で変換する(None は使えるアセットが無いので外す)。"""
     headers = {"User-Agent": user_agent, "Accept": "application/vnd.github+json"}
-    async with managed_process.http_client(timeout=30.0, follow_redirects=follow_redirects) as client:
-        res = await client.get(api, params={"per_page": per_page}, headers=headers)
-        if res.status_code == 403:
-            raise RuntimeError("GitHub API のレート制限に達した可能性があります。しばらく待って再試行してください。")
-        if res.status_code != 200:
-            raise RuntimeError(f"リリース取得に失敗しました (HTTP {res.status_code})")
-        data = res.json()
+    try:
+        async with managed_process.http_client(timeout=30.0, follow_redirects=follow_redirects) as client:
+            res = await client.get(api, params={"per_page": per_page}, headers=headers)
+    except (httpx.HTTPError, OSError) as e:
+        raise RuntimeError(f"GitHub に接続できませんでした: {str(e) or type(e).__name__}") from e
+    if res.status_code == 403:
+        raise RuntimeError("GitHub API のレート制限に達した可能性があります。しばらく待って再試行してください。")
+    if res.status_code != 200:
+        raise RuntimeError(f"リリース取得に失敗しました (HTTP {res.status_code})")
+    data = res.json()
     releases = []
     for raw in data:
         if raw.get("draft"):

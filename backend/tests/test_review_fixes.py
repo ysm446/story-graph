@@ -260,3 +260,43 @@ def test_until_disconnect_cancels_the_work_when_the_client_leaves():
             await api._until_disconnect(client, broken())
 
     asyncio.run(check())
+
+
+def test_unhandled_error_reaches_the_renderer(monkeypatch):
+    """500 にも許可のヘッダーを付ける(無いと画面には理由が届かない)。知らないサイトには付けない。"""
+    from fastapi.testclient import TestClient
+
+    import app as api
+
+    def broken():
+        raise OSError("ディスクが読めません")
+
+    monkeypatch.setattr(api.store, "list_places", broken)
+    client = TestClient(api.app, raise_server_exceptions=False)
+    for origin in ("null", "http://localhost:5173"):
+        res = client.get("/places", headers={"Origin": origin})
+        assert res.status_code == 500 and "ディスクが読めません" in res.json()["detail"]
+        assert res.headers["access-control-allow-origin"] == origin
+    for headers in ({}, {"Origin": "https://example.com"}):
+        assert "access-control-allow-origin" not in client.get("/places", headers=headers).headers
+
+
+def test_http_ok_is_false_for_a_mistyped_url():
+    import managed_process
+
+    assert asyncio.run(managed_process.http_ok("http://127.0.0.1:abc/health")) is False
+
+
+def test_github_connection_failure_is_explained(monkeypatch):
+    import installer_common
+    import managed_process
+
+    def offline(request):
+        raise httpx.ConnectError("getaddrinfo failed", request=request)
+
+    monkeypatch.setattr(
+        managed_process, "http_client",
+        lambda **kw: httpx.AsyncClient(transport=httpx.MockTransport(offline)),
+    )
+    with pytest.raises(RuntimeError, match="GitHub に接続できませんでした"):
+        asyncio.run(installer_common.fetch_github_releases("https://example.com", lambda r: r, per_page=1, user_agent="t"))

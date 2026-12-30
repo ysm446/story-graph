@@ -267,7 +267,7 @@ async def synthesize(base_url: str, body: dict[str, Any], timeout: float = 300.0
     try:
         async with managed_process.http_client(timeout=httpx.Timeout(timeout, connect=10.0)) as client:
             res = await client.post(f"{base_url}/v1/audio/speech", json=body)
-    except (httpx.HTTPError, OSError) as e:
+    except (httpx.HTTPError, httpx.InvalidURL, OSError) as e:
         raise RuntimeError(f"TTS サーバーに接続できませんでした({base_url}): {e}") from e
     if res.status_code != 200:
         detail = res.text[:500]

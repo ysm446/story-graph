@@ -397,3 +397,29 @@ def test_timeout_interrupts_comfyui(monkeypatch):
     with pytest.raises(RuntimeError, match="タイムアウト"):
         asyncio.run(comfy.run_workflow("http://x", {}, timeout=-1))
     assert log[-2:] == STOPPED
+
+
+def test_lost_connection_becomes_a_reason_and_stops_the_generation(monkeypatch):
+    """生成の途中で通信が切れたら、理由の分かる RuntimeError にして、その生成を止めにいく。"""
+    calls = []
+
+    def handler(request):
+        calls.append(request.url.path)
+        if request.url.path == "/prompt":
+            return httpx.Response(200, json={"prompt_id": "p1"})
+        if request.url.path.startswith("/history"):
+            raise httpx.ReadTimeout("", request=request)
+        return httpx.Response(200)
+
+    monkeypatch.setattr(
+        comfy.managed_process, "http_client",
+        lambda **kw: httpx.AsyncClient(transport=httpx.MockTransport(handler)),
+    )
+
+    async def no_sleep(_):
+        pass
+
+    monkeypatch.setattr(comfy.asyncio, "sleep", no_sleep)
+    with pytest.raises(RuntimeError, match="ComfyUI と通信できませんでした.*ReadTimeout"):
+        asyncio.run(comfy.run_workflow("http://comfy", {}))
+    assert calls[-2:] == ["/queue", "/interrupt"]
