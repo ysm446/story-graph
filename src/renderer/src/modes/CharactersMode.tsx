@@ -147,6 +147,7 @@ function CharactersMode(): React.JSX.Element {
 
   // 関係図はキャラクターの見せ方なので、場所を見ている間は出さない
   const relationsView = tab === 'characters' && showRelations
+  const charactersShown = tab === 'characters' && !showRelations
 
   const followedTarget = useRef(workspace.productionTarget)
   useEffect(() => {
@@ -410,7 +411,7 @@ function CharactersMode(): React.JSX.Element {
             </div>
           )}
         </div>
-        {relationsView ? (
+        {relationsView && (
           <div className="mx-auto max-w-5xl">
             <RelationGraph
               characters={characters}
@@ -426,22 +427,27 @@ function CharactersMode(): React.JSX.Element {
               onEgoChange={setEgoCharId}
             />
           </div>
-        ) : tab !== 'characters' ? null : selected ? (
-          <CharacterEditor
-            key={`${selected.id}:${libraryVersion}`}
-            character={selected}
-            usage={graph ? { graph, groups, onOpenScene: workspace.openScene } : undefined}
-            onChanged={() => reload()}
-            onDirty={setCharDirty}
-            onDeleted={() => setSelectedId(null)}
-            startEditing={newCharId === selected.id}
-            onStartedEditing={() => setNewCharId(null)}
-          />
-        ) : (
-          <div className="flex h-full items-center justify-center text-[13px]" style={{ color: 'var(--text-faint)' }}>
-            左のリストからキャラクターを選択、または追加してください
-          </div>
         )}
+        {/* 場所・設定資料と同じく、別の種類や関係図を見ている間も隠すだけにして、書きかけを残す */}
+        <div hidden={!charactersShown} className="h-full">
+          {selected ? (
+            <CharacterEditor
+              key={`${selected.id}:${libraryVersion}`}
+              character={selected}
+              active={charactersShown}
+              usage={graph ? { graph, groups, onOpenScene: workspace.openScene } : undefined}
+              onChanged={() => reload()}
+              onDirty={setCharDirty}
+              onDeleted={() => setSelectedId(null)}
+              startEditing={newCharId === selected.id}
+              onStartedEditing={() => setNewCharId(null)}
+            />
+          ) : (
+            <div className="flex h-full items-center justify-center text-[13px]" style={{ color: 'var(--text-faint)' }}>
+              左のリストからキャラクターを選択、または追加してください
+            </div>
+          )}
+        </div>
       </main>
     </div>
   )

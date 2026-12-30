@@ -42,6 +42,7 @@ const ALL_GROUPS: EditGroup[] = ['identity', 'profile', 'appearance', 'voice']
 
 export default function CharacterEditor({
   character,
+  active = true,
   usage,
   onChanged,
   onDirty,
@@ -50,6 +51,8 @@ export default function CharacterEditor({
   onStartedEditing
 }: {
   character: Character
+  /** 画面に出ているか。隠れている間は声の試し読みを止める(資料庫は別の種類を見ている間も隠して残す) */
+  active?: boolean
   /** 出番の図(登場するシーン)と物語の中の記憶。資料庫だけが渡す(詳細欄の人物専用の表示では出さない) */
   usage?: SceneUsageProps
   /** 保存・画像の変更のあとに呼ぶ(親が一覧を読み直す) */
@@ -471,7 +474,7 @@ export default function CharacterEditor({
       )}
       {usage && <CharacterMemories charId={character.id} {...usage} />}
       {/* 読み上げの声(docs/design/voice.md §5)。選んだその場で保存する */}
-      <CharacterVoicePanel character={character} onChanged={onChanged} />
+      <CharacterVoicePanel character={character} active={active} onChanged={onChanged} />
       {onDeleted && (
         <div className="mt-6 flex border-t pt-3" style={{ borderColor: 'var(--border)' }}>
           <button onClick={() => void handleDelete()} className="delete-action ml-auto text-[12px]">

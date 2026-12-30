@@ -12,9 +12,12 @@ const secondaryStyle = { borderColor: 'var(--border-strong)', color: 'var(--text
  *  割り当てた声はここでそのまま直せる(同じ声を使う人全員に効く)。 */
 export default function CharacterVoicePanel({
   character,
+  active = true,
   onChanged
 }: {
   character: Character
+  /** 画面に出ているか(隠れたら試し読みを止める) */
+  active?: boolean
   onChanged: () => Promise<void> | void
 }): React.JSX.Element {
   const [list, setList] = useState<VoiceProfileList | null>(null)
@@ -133,6 +136,7 @@ export default function CharacterVoicePanel({
             // フォーカスが消える)。後から届く下書きは VoiceProfileEditor 側で欄へ反映する
             key={assigned.id}
             profile={assigned}
+            active={active}
             usedBy={usedBy(assigned.id)}
             draftFromCharId={character.id}
             sampleText={characterSampleText(character.name)}

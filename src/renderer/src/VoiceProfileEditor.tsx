@@ -26,12 +26,15 @@ const MIN_REF_SECONDS = 8
  *  欄ごとに、欄外へフォーカスが移ったときに保存する(設定画面の他の欄と同じ約束)。 */
 export default function VoiceProfileEditor({
   profile,
+  active = true,
   onChanged,
   draftFromCharId,
   sampleText = DEFAULT_SAMPLE_TEXT,
   usedBy
 }: {
   profile: VoiceProfile
+  /** 画面に出ているか。隠れたら、鳴っている試し読みを止める */
+  active?: boolean
   onChanged: (profile: VoiceProfile) => void
   /** 渡すと「資料から下書き」(キャラの資料から声の説明を LLM で作る)を出す */
   draftFromCharId?: string
@@ -94,6 +97,9 @@ export default function VoiceProfileEditor({
   }, [profile.id])
 
   useEffect(() => () => audioRef.current?.pause(), [])
+  useEffect(() => {
+    if (!active) audioRef.current?.pause()
+  }, [active])
 
   const save = async (patch: Parameters<typeof voiceApi.update>[1]): Promise<void> => {
     setError(null)
