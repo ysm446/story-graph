@@ -47,6 +47,40 @@ interface PageChunk {
   chapter?: { id: string; title: string; number: number }
 }
 
+/** 本文を、fits(先頭からの文字列)が収まる分ずつに区切る。きりの良い位置(改行 or 句点)で切る */
+function splitProse(prose: string, fits: (text: string) => boolean): { text: string; start: number }[] {
+  const chunks: { text: string; start: number }[] = []
+  let pos = 0
+  while (pos < prose.length) {
+    // 前のページを改行で区切った名残で、ページの先頭が改行だけになることがある。
+    // そのまま出すと 1 行ぶん空いてしまうので詰める(字下げの全角空白は残す)
+    while (pos < prose.length && (prose[pos] === '\n' || prose[pos] === '\r')) pos += 1
+    if (pos >= prose.length) break
+    let lo = pos + 1
+    let hi = prose.length
+    let fit = pos + 1
+    while (lo <= hi) {
+      const mid = Math.floor((lo + hi) / 2)
+      if (fits(prose.slice(pos, mid))) {
+        fit = mid
+        lo = mid + 1
+      } else {
+        hi = mid - 1
+      }
+    }
+    let end = fit
+    if (end < prose.length) {
+      // きりの良い位置(改行 or 句点)まで戻す。戻りすぎは避ける
+      const slice = prose.slice(pos, end)
+      const breakAt = Math.max(slice.lastIndexOf('\n'), slice.lastIndexOf('。') + 1 || -1)
+      if (breakAt > slice.length * 0.5) end = pos + breakAt
+    }
+    chunks.push({ text: prose.slice(pos, end), start: pos })
+    pos = end
+  }
+  return chunks
+}
+
 // memo: App の再レンダー(通知・タスク進捗)で朗読中の本文を描き直さない
 export default memo(ReaderMode)
 
@@ -86,6 +120,8 @@ function ReaderMode({
   const renderTaskIdRef = useRef<string | null>(null) // 清書タスクの ID(中止ボタン用)
   const pageAreaRef = useRef<HTMLDivElement | null>(null) // 本文エリア全体(挿絵の有無に依らず全高・全幅)
   const measurerRef = useRef<HTMLDivElement | null>(null)
+  // 測り終えた本文の区切り。キーは枠の大きさ・文字の大きさ・書体・本文
+  const measuredRef = useRef(new Map<string, { text: string; start: number }[]>())
   const typingTimerRef = useRef<ReturnType<typeof setInterval> | null>(null)
   // 読み上げ(docs/design/voice.md §6)。読んでいる行を本文の中で強調し、ページ・スクロールを追従させる
   const readAloud = useReadAloud()
@@ -172,6 +208,7 @@ function ReaderMode({
     if (!measurer || areaHeight < 60 || areaWidth < 60) return
     measurer.style.width = `${Math.floor(areaWidth)}px`
     const result: PageChunk[] = []
+    const measured: typeof measuredRef.current = new Map()
     for (let si = 0; si < scenes.length; si += 1) {
       // 章の先頭シーンの前に扉ページ(章タイトルのみ)を差し込む
       const chapter = chapterByFirstScene.get(scenes[si].node.id)
@@ -183,41 +220,22 @@ function ReaderMode({
       }
       const hasImage = !!scenes[si].node.image_path
       const maxHeight = hasImage ? areaHeight - Math.floor(areaHeight * 0.42) - 16 : areaHeight
-      let pos = 0
-      let pushed = false
-      while (pos < prose.length) {
-        // 前のページを改行で区切った名残で、ページの先頭が改行だけになることがある。
-        // そのまま出すと 1 行ぶん空いてしまうので詰める(字下げの全角空白は残す)
-        while (pos < prose.length && (prose[pos] === '\n' || prose[pos] === '\r')) pos += 1
-        if (pos >= prose.length) break
-        let lo = pos + 1
-        let hi = prose.length
-        let fit = pos + 1
-        while (lo <= hi) {
-          const mid = Math.floor((lo + hi) / 2)
-          measurer.textContent = prose.slice(pos, mid)
-          if (measurer.scrollHeight <= maxHeight) {
-            fit = mid
-            lo = mid + 1
-          } else {
-            hi = mid - 1
-          }
-        }
-        let end = fit
-        if (end < prose.length) {
-          // きりの良い位置(改行 or 句点)まで戻す。戻りすぎは避ける
-          const slice = prose.slice(pos, end)
-          const breakAt = Math.max(slice.lastIndexOf('\n'), slice.lastIndexOf('。') + 1 || -1)
-          if (breakAt > slice.length * 0.5) end = pos + breakAt
-        }
-        result.push({ sceneIndex: si, text: prose.slice(pos, end), start: pos })
-        pushed = true
-        pos = end
+      // 本文と置く枠が前と同じシーンは、前に測った区切りを使う(1 シーン清書するたびに全シーンを測り直さない)
+      const layout = `${Math.floor(areaWidth)}x${maxHeight}|${fontSize}|${proseFont}|${prose}`
+      let split = measuredRef.current.get(layout)
+      if (!split) {
+        split = splitProse(prose, (text) => {
+          measurer.textContent = text
+          return measurer.scrollHeight <= maxHeight
+        })
       }
+      measured.set(layout, split)
+      for (const chunk of split) result.push({ sceneIndex: si, ...chunk })
       // 改行だけの清書でもシーンは 1 ページ持たせる(挿絵とシーン移動のため)
-      if (!pushed) result.push({ sceneIndex: si, text: '' })
+      if (split.length === 0) result.push({ sceneIndex: si, text: '' })
     }
     measurer.textContent = ''
+    measuredRef.current = measured // いま使った分だけ残す
     setPages(result)
     setPageIndex((i) => Math.min(i, Math.max(result.length - 1, 0)))
   }, [viewMode, scenesSig, proseFont, fontSize, pageBoxSize])
