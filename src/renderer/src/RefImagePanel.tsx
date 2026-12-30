@@ -20,12 +20,15 @@ import { useFileDrop } from './useFileDrop'
 export default function RefImagePanel({
   character,
   appearance,
-  onChanged
+  onChanged,
+  onOpenChange
 }: {
   character: Character | null
   /** 編集中(未保存)の外見。生成前の注意表示にだけ使う */
   appearance: string
   onChanged: (patch: Partial<Character>) => Promise<void>
+  /** 画像のウインドウ(生成・加工・ストック・拡大)が開いているか。開いている間に親が作り直さないため */
+  onOpenChange?: (open: boolean) => void
 }): React.JSX.Element | null {
   const [modal, setModal] = useState<null | { prompt: string; suffix: string }>(null)
   // 作者の追加指示(日本語可)。LLM に渡してプロンプトへ織り込む。キャラに保存して次回復元
@@ -66,6 +69,11 @@ export default function RefImagePanel({
     // パネルを離れたときも進行中のプロンプト生成 / 画像生成を止める
     return () => abortRef.current?.abort()
   }, [character?.id])
+
+  const windowOpen = modal !== null || stockOpen || lightboxOpen
+  useEffect(() => {
+    onOpenChange?.(windowOpen)
+  }, [windowOpen, onOpenChange])
 
   if (!character) return null
   const path = character.ref_image_path

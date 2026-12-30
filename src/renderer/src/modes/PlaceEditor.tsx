@@ -109,10 +109,11 @@ export default function PlaceEditor({
     closeEdit(group)
   }
 
+  // 画像のウインドウを開いている間も含める(キャラクターと同じ。作り直されるとウインドウごと閉じる)
   useEffect(() => {
-    onDirty?.(dirty || saving || uploading)
+    onDirty?.(dirty || saving || uploading || stockOpen || generateOpen)
     return () => onDirty?.(false)
-  }, [dirty, saving, uploading, onDirty])
+  }, [dirty, saving, uploading, stockOpen, generateOpen, onDirty])
 
   useEffect(() => {
     onUnsavedChange?.(dirty)

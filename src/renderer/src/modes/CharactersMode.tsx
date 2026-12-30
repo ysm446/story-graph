@@ -65,6 +65,8 @@ function CharactersMode(): React.JSX.Element {
   selectedIdRef.current = selectedId
   // キャラクター編集(CharacterEditor)の未保存・保存中・切り抜き中(未保存ガードに使う)
   const [charDirty, setCharDirty] = useState(false)
+  // 書きかけだけ(一覧の「未保存」バッジ用。画像のウインドウを開いただけでは付けない)
+  const [charUnsaved, setCharUnsaved] = useState(false)
   // 新規作成の直後だけ、全項目を編集状態で開く(空の項目の鉛筆を1つずつ押させない)
   // 作ったばかりの人物(全部の項目を編集状態で開く)
   const [newCharId, setNewCharId] = useState<string | null>(null)
@@ -299,7 +301,7 @@ function CharactersMode(): React.JSX.Element {
                     data-tip={character.name}>
                     <CharAvatar char={character} size={24} />
                     <span className="min-w-0 flex-1 truncate">{character.name}</span>
-                    {character.id === selectedId && dirty && <UnsavedBadge />}
+                    {character.id === selectedId && charUnsaved && <UnsavedBadge />}
                   </button>
                 )) : kind === 'places' ? places.map((place) => (
                   <button key={place.id} onClick={() => { setTab('places'); setSelectedPlaceId(place.id) }}
@@ -441,6 +443,7 @@ function CharactersMode(): React.JSX.Element {
               usage={graph ? { graph, groups, onOpenScene: workspace.openScene } : undefined}
               onChanged={() => reload()}
               onDirty={setCharDirty}
+              onUnsavedChange={setCharUnsaved}
               onDeleted={() => setSelectedId(null)}
               startEditing={newCharId === selected.id}
               onStartedEditing={() => setNewCharId(null)}

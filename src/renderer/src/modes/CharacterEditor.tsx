@@ -46,6 +46,7 @@ export default function CharacterEditor({
   usage,
   onChanged,
   onDirty,
+  onUnsavedChange,
   onDeleted,
   startEditing,
   onStartedEditing
@@ -57,8 +58,10 @@ export default function CharacterEditor({
   usage?: SceneUsageProps
   /** 保存・画像の変更のあとに呼ぶ(親が一覧を読み直す) */
   onChanged: () => Promise<void>
-  /** 未保存の下書き・保存中・切り抜き中のどれかがあるか(親の未保存ガード用) */
+  /** 未保存の下書き・保存中・切り抜き中・画像のウインドウのどれかがあるか(親の未保存ガード用) */
   onDirty?: (dirty: boolean) => void
+  /** 未保存の下書きがあるか(一覧のバッジ用) */
+  onUnsavedChange?: (dirty: boolean) => void
   /** 削除後に呼ぶ。渡さなければ削除ボタンを出さない(詳細欄では資料庫に限定する) */
   onDeleted?: () => void
   /** 作ったばかりの人物: 全部の項目を編集状態で開く */
@@ -220,10 +223,18 @@ export default function CharacterEditor({
   // 切り抜き確定時にその場で保存されるので、ここでは判定に含めない
   const dirty = [...editing].some(groupDirty)
 
+  // 画像のウインドウを開いている間も「触っている最中」に含める。含めないと、外部の LLM の更新などで
+  // 親がこの編集欄を作り直したときに、ウインドウごと閉じて候補の画像が消える
+  const [imageWindowOpen, setImageWindowOpen] = useState(false)
+
   useEffect(() => {
-    onDirty?.(dirty || saving || cropTarget !== null)
-  }, [dirty, saving, cropTarget, onDirty])
+    onDirty?.(dirty || saving || cropTarget !== null || imageWindowOpen)
+  }, [dirty, saving, cropTarget, imageWindowOpen, onDirty])
   useEffect(() => () => onDirty?.(false), [onDirty])
+  useEffect(() => {
+    onUnsavedChange?.(dirty)
+    return () => onUnsavedChange?.(false)
+  }, [dirty, onUnsavedChange])
 
   // アイコンの頭文字と縁の色。名前・色を編集している間は下書きを映し、それ以外は保存値
   const shownName = editing.has('identity') ? draft.name : character.name
@@ -431,6 +442,7 @@ export default function CharacterEditor({
       <RefImagePanel
         character={character}
         appearance={editing.has('appearance') ? (draft.appearance ?? '') : (character.appearance ?? '')}
+        onOpenChange={setImageWindowOpen}
         onChanged={async (patch) => {
           setDraft((d) => ({ ...d, ...patch }))
           await onChanged()
