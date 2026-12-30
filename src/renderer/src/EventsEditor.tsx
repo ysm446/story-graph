@@ -5,6 +5,7 @@ import { EVENTS_CONFIRM_LABEL, EVENTS_CONFIRM_TIP, EVENTS_STATUS_LABEL, EVENTS_S
 import { EditActions, editKeys, EditPencil } from './FieldEdit'
 import { Icon, type IconName } from './icons'
 import RelationBar from './RelationBar'
+import { showStatusNotice } from './statusNotice'
 import { enqueueTask, notifyGraphChanged, useTaskFor } from './tasks'
 import type { Character, EventInput, StateSnapshot, StoryEvent, StoryNode } from './types'
 import { useElapsedSeconds } from './useElapsed'
@@ -530,6 +531,8 @@ export default function EventsEditor({
     return steps
   }, [beforeState, node.events])
   shownNodeId.current = node.id
+  // タブを離れたら、どのシーンも映していない
+  useEffect(() => () => { shownNodeId.current = '' }, [])
 
   // 検証結果とエラーは直前に見ていたシーンのものなので、切り替えたら捨てる
   useEffect(() => {
@@ -635,9 +638,10 @@ export default function EventsEditor({
   const runExtract = (): void => {
     setError(null)
     const targetId = node.id // 実行までにインスペクタが別のシーンを映していても対象は変えない
+    const title = node.title || '(無題)'
     enqueueTask({
       label: node.events.length ? 'イベントを作り直す' : 'イベントを作る',
-      detail: node.title || '(無題)',
+      detail: title,
       kind: 'extract',
       nodeId: targetId,
       runner: async ({ signal }) => {
@@ -650,7 +654,10 @@ export default function EventsEditor({
           // 届くモジュールレベルの通知で反映する
           notifyGraphChanged()
         } catch (e) {
-          if (!isAbortError(e) && shownNodeId.current === targetId) setError(String(e))
+          if (isAbortError(e)) return
+          // 別のシーンやタブを見ているときは、ここに出しても読めないのでステータスバーへ
+          if (shownNodeId.current === targetId) setError(String(e))
+          else showStatusNotice(`「${title}」のイベントを作れませんでした: ${String(e)}`)
         } finally {
           onBusyChange(false)
         }

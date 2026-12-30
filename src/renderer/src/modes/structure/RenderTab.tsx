@@ -5,6 +5,7 @@ import { api, assetUrl, isAbortError, isVideoAsset, onRenderSaved, renderStream 
 import { CrossfadeLoopVideo, DEFAULT_VIDEO_CROSSFADE_SECONDS } from '../../CrossfadeLoopVideo'
 import { MsgActionButton, StatsLine, SystemPromptModal } from '../../GenMeta'
 import { FONT_OPTIONS, FONT_SIZES, LengthSelect, lengthLabel, RenderStyleControls, type RenderStyleState } from '../../RenderStyle'
+import { showStatusNotice } from '../../statusNotice'
 import { cancelTask, enqueueTask, useTaskFor } from '../../tasks'
 import { useElapsedSeconds } from '../../useElapsed'
 import type { RenderResult, StoryNode } from '../../types'
@@ -95,6 +96,8 @@ export function RenderTab({
   useEffect(() => {
     shownRef.current = { nodeId: node.id, presetId, povChar }
   }, [node.id, presetId, povChar])
+  // タブを離れたら、どのシーンも映していない(生成の失敗をここに出しても読めない)
+  useEffect(() => () => { shownRef.current = { ...shownRef.current, nodeId: '' } }, [])
 
   useEffect(() => {
     if (!presetId) {
@@ -209,13 +212,20 @@ export function RenderTab({
   const runRender = (): void => {
     if (!presetId) return
     const targetId = node.id // 実行までに別のシーンへ移っても対象は変えない
+    const title = node.title || '(無題)'
+    // 失敗・中止は、同じシーンを見ているときだけここに出す(別のシーンに混ざらないように)。
+    // 見ていなければステータスバーへ
+    const report = (message: string): void => {
+      if (shownRef.current.nodeId === targetId) setError(message)
+      else showStatusNotice(`「${title}」の清書: ${message}`)
+    }
     const preset = presetId
     const pov = povChar
     const chars = style.targetChars
     setError(null)
     enqueueTask({
       label: '清書',
-      detail: node.title || '(無題)',
+      detail: title,
       kind: 'render',
       nodeId: targetId,
       runner: async ({ signal }) => {
@@ -246,13 +256,12 @@ export function RenderTab({
                   setRender(e.render)
                 }
               }
-              // エラーも同じ条件を見ているときだけ出す(別のシーンに混ざらないように)
-              if (e.error && shownRef.current.nodeId === targetId) setError(e.error)
+              if (e.error) report(e.error)
             },
             signal
           )
         } catch (err) {
-          setError(isAbortError(err) ? '清書を中止しました(書きかけは保存されません)' : String(err))
+          report(isAbortError(err) ? '清書を中止しました(書きかけは保存されません)' : String(err))
         } finally {
           signal.removeEventListener('abort', onAbort)
           onNodeBusyChange(targetId, false)
