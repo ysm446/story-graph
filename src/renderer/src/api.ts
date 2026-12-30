@@ -22,6 +22,7 @@ import type {
   StoryNode,
   StylePreset
 } from './types'
+import { notifyVoicesChanged } from './voicesChanged'
 
 let baseUrl: string | null = null
 
@@ -1086,13 +1087,20 @@ export interface VoiceProfileList {
 
 export type VoiceProfilePatch = Partial<Pick<VoiceProfile, 'name' | 'caption' | 'seed' | 'preset' | 'params' | 'ref_paths' | 'ref_enabled'>>
 
+/** 声を書き換える API の結果をそのまま返しつつ、声の一覧を持つ画面へ知らせる */
+const voicesWritten = <T>(result: T): T => {
+  notifyVoicesChanged()
+  return result
+}
+
 export const voiceApi = {
   list: () => request<VoiceProfileList>('/voice_profiles'),
   create: (data: VoiceProfilePatch) =>
-    request<VoiceProfile>('/voice_profiles', { method: 'POST', body: JSON.stringify(data) }),
+    request<VoiceProfile>('/voice_profiles', { method: 'POST', body: JSON.stringify(data) }).then(voicesWritten),
   update: (id: string, data: VoiceProfilePatch) =>
-    request<VoiceProfile>(`/voice_profiles/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(data) }),
-  remove: (id: string) => request<{ status: string }>(`/voice_profiles/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+    request<VoiceProfile>(`/voice_profiles/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(data) }).then(voicesWritten),
+  remove: (id: string) =>
+    request<{ status: string }>(`/voice_profiles/${encodeURIComponent(id)}`, { method: 'DELETE' }).then(voicesWritten),
   /** チャットの返答(の一部)を読み上げの行にする(Markdown を外し、会話の種類で声を割り当てる) */
   chatLines: (text: string, charId: string | null, mode: 'interview' | 'roleplay' | null, signal?: AbortSignal) =>
     request<{ lines: VoiceLine[] }>('/tts/chat_lines', {
@@ -1105,7 +1113,7 @@ export const voiceApi = {
     request<VoiceProfile>(`/voice_profiles/${encodeURIComponent(id)}/refs/from_sample`, {
       method: 'POST',
       body: JSON.stringify({ text, kind })
-    }),
+    }).then(voicesWritten),
   /** キャラの資料から声の説明の下書きを LLM で作る(保存はしない) */
   draftCaption: (charId: string, signal?: AbortSignal) =>
     request<{ caption: string }>(`/characters/${encodeURIComponent(charId)}/voice_caption`, { method: 'POST', signal }),
@@ -1131,7 +1139,7 @@ export async function uploadVoiceRef(profileId: string, file: File): Promise<Voi
   form.append('file', file)
   const res = await fetch(`${baseUrl}/voice_profiles/${encodeURIComponent(profileId)}/refs`, { method: 'POST', body: form })
   if (!res.ok) throw new Error(await errorDetail(res))
-  return res.json() as Promise<VoiceProfile>
+  return voicesWritten((await res.json()) as VoiceProfile)
 }
 
 export function voiceFileUrl(name: string): string | null {

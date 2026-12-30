@@ -5,6 +5,7 @@ import PlaceEditor, { DEFAULT_PLACE_COLOR } from './PlaceEditor'
 import RelationGraph from '../RelationGraph'
 import type { Character, Group, Place, StoryGraph, StoryNode } from '../types'
 import { useWorkspace } from '../Workspace'
+import { subscribeVoicesChanged } from '../voicesChanged'
 import UnsavedBadge from '../UnsavedBadge'
 import CharAvatar from '../CharAvatar'
 import SettingDocumentEditor, { type SettingDocumentEdits } from './SettingDocumentEditor'
@@ -178,6 +179,8 @@ function CharactersMode(): React.JSX.Element {
   const reloadVoices = useCallback(async (): Promise<void> => {
     setVoices(await voiceApi.list())
   }, [])
+  // キャラクターのページで作った・直した声も、ここの一覧と「声」のページに反映する
+  useEffect(() => subscribeVoicesChanged(() => void reloadVoices().catch(() => undefined)), [reloadVoices])
   const replaceVoice = useCallback((profile: VoiceProfile): void => {
     setVoices((prev) => (prev ? { ...prev, profiles: prev.profiles.map((p) => (p.id === profile.id ? profile : p)) } : prev))
   }, [])

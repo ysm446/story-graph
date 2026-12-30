@@ -1,9 +1,10 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { api, isAbortError, voiceApi, type VoiceProfileList, errorText } from './api'
 import { Icon } from './icons'
 import { enqueueTask } from './tasks'
 import type { Character } from './types'
 import VoiceProfileEditor, { characterSampleText } from './VoiceProfileEditor'
+import { notifyVoicesChanged, subscribeVoicesChanged } from './voicesChanged'
 
 const secondaryStyle = { borderColor: 'var(--border-strong)', color: 'var(--text-dim)' }
 
@@ -24,18 +25,26 @@ export default function CharacterVoicePanel({
   const [characters, setCharacters] = useState<Character[]>([])
   const [error, setError] = useState<string | null>(null)
   const [open, setOpen] = useState(false)
+  const [creating, setCreating] = useState(false)
 
+  // 続けて読み直したときは、最後に始めた結果だけを使う
+  const reloadSequence = useRef(0)
   const reload = async (): Promise<void> => {
+    const sequence = ++reloadSequence.current
     try {
-      setList(await voiceApi.list())
+      const [voices, chars] = await Promise.all([voiceApi.list(), api.listCharacters().catch(() => null)])
+      if (sequence !== reloadSequence.current) return
+      setList(voices)
+      if (chars) setCharacters(chars)
     } catch (e) {
       setError(String(e))
     }
   }
 
+  // 「声」のページで直した・消した声も、このパネルに反映する(資料庫では隠れたまま残っている)
   useEffect(() => {
     void reload()
-    api.listCharacters().then(setCharacters).catch(() => undefined)
+    return subscribeVoicesChanged(() => void reload())
   }, [character.id])
 
   const assignedId = character.voice_profile_id ?? null
@@ -46,7 +55,7 @@ export default function CharacterVoicePanel({
     try {
       await api.updateCharacter(character.id, { voice_profile_id: profileId })
       await onChanged()
-      await reload()
+      notifyVoicesChanged() // 割り当ても、声の一覧(誰が使っているか)に出る
     } catch (e) {
       setError(String(e))
     }
@@ -54,6 +63,8 @@ export default function CharacterVoicePanel({
 
   // 声を作って割り当て、資料から声の説明の下書きを LLM で作る(LLM はタスクキューに積む)
   const handleCreate = async (): Promise<void> => {
+    if (creating) return
+    setCreating(true)
     setError(null)
     try {
       const created = await voiceApi.create({ name: character.name })
@@ -69,7 +80,6 @@ export default function CharacterVoicePanel({
           try {
             const { caption } = await voiceApi.draftCaption(charId, signal)
             await voiceApi.update(created.id, { caption })
-            await reload()
           } catch (e) {
             if (!isAbortError(e)) setError(`声の説明の下書きに失敗しました: ${errorText(e)}`)
           }
@@ -77,6 +87,8 @@ export default function CharacterVoicePanel({
       })
     } catch (e) {
       setError(String(e))
+    } finally {
+      setCreating(false)
     }
   }
 
@@ -119,7 +131,8 @@ export default function CharacterVoicePanel({
         )}
         <button
           onClick={() => void handleCreate()}
-          className="accent-action inline-flex shrink-0 items-center gap-1.5 rounded-md border px-2 py-0.5 text-[11px] font-medium"
+          disabled={creating}
+          className="accent-action inline-flex shrink-0 items-center gap-1.5 rounded-md border px-2 py-0.5 text-[11px] font-medium disabled:opacity-40"
           data-tip="このキャラ用の声を作って割り当て、プロフィール・外見・口調から声の説明の下書きを LLM で作ります"
         >
           <Icon name="sparkle" size={11} />

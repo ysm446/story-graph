@@ -3,6 +3,7 @@ import { api, voiceApi, type VoiceProfile, type VoiceProfileList } from '../api'
 import type { Character } from '../types'
 import VoiceProfileEditor from '../VoiceProfileEditor'
 import { askConfirm } from '../ConfirmDialog'
+import { notifyVoicesChanged } from '../voicesChanged'
 
 /** 資料庫の「声」の 1 ページ(docs/design/voice.md §5)。声は作品の素材なので、画像の「メディア」と並べて資料庫に置く
  *  (2026-12-20 に設定の「読み上げの声」から移した)。語り手・相談チャットへの割り当てはこのページで、
@@ -37,6 +38,7 @@ export default function VoiceProfilePage({
     try {
       await api.putSettings({ [key]: id })
       await onListChanged()
+      notifyVoicesChanged()
     } catch (e) {
       setError(String(e))
     }
