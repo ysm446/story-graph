@@ -142,6 +142,12 @@ function StructureModeInner({
   // focusNodeOnCanvas は後ろで定義される(React Flow の instance が要る)ので、ref を介して呼ぶ
   const focusNodeOnCanvasRef = useRef<(nodeId: string) => void>(() => undefined)
   const ignoreEmptySelection = useRef(false)
+  // 挿絵のウインドウ(生成・加工・ストック)が開いている間は、キー操作・作業対象の追従・シーン生成の完了で
+  // 選択を動かさない(選択が外れるとウインドウごと閉じて、生成中の画像や候補が消える)
+  const sceneWindowOpen = useRef(false)
+  const setSceneWindowOpen = useCallback((open: boolean): void => {
+    sceneWindowOpen.current = open
+  }, [])
   const handleSelectCharacter = useCallback((charId: string, sceneId?: string): void => {
     // どのシーンの札を押したかが分かるときは、そのシーンも選ぶ(人物の詳細の「時点」になる)。
     // 詳細欄は人物専用の表示のまま(onNodeClick を通らないので scene には戻らない)
@@ -1659,7 +1665,7 @@ function StructureModeInner({
   }, [workspace.followTarget])
 
   // 外部の LLM(MCP)が触っている対象を追う(docs/design/mcp.md §9.1)。ステータスバーの「作業対象を追う」がオンのときだけ。
-  // 手で編集している間(未保存のシーン・資料、制作の手動編集)と、制作チャットが動いている間は切り替えない。
+  // 手で編集している間(未保存のシーン・資料、制作の手動編集、挿絵のウインドウ)と、制作チャットが動いている間は切り替えない。
   // 止めた対象は覚えないので、保存したあと次に対象が変わったところから追い直す
   const externalActivity = useExternalActivity()
   const externalTarget = externalActivity.active?.target ?? null
@@ -1671,7 +1677,7 @@ function StructureModeInner({
       return
     }
     if (externalFollowed.current === externalFollowKey) return
-    if (productionLocked || productionManual || workspace.libraryDirty.current || beatDraftCache.size > 0) return
+    if (productionLocked || productionManual || workspace.libraryDirty.current || beatDraftCache.size > 0 || sceneWindowOpen.current) return
     externalFollowed.current = externalFollowKey
     followProductionTarget({ kind: externalTarget.kind, id: externalTarget.id })
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1960,6 +1966,7 @@ function StructureModeInner({
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent): void => {
       if (workspace.mode !== 'structure') return
+      if (sceneWindowOpen.current) return
       if (castView) return // キャラクタービューの間は、下のフローチャートのキー操作(削除・移動)を効かせない
       if (event.isComposing || event.defaultPrevented) return
       const target = event.target as HTMLElement | null
@@ -2062,6 +2069,7 @@ function StructureModeInner({
    *  シーン側のタブ(キャラ・関係図・事実)は前のまま(選んだシーンの内容に変わる) */
   const selectSceneFromView = useCallback(
     (nodeId: string): void => {
+      if (sceneWindowOpen.current) return // 出番表の ← →
       focusNodeOnCanvas(nodeId)
       setInspectorFocus('scene')
     },
@@ -2628,6 +2636,7 @@ function StructureModeInner({
                     // reload はこの runner を積んだ時点のインスタンスを握るため、
                     // 再マウント後も届くモジュールレベルの通知で反映する
                     notifyGraphChanged()
+                    if (sceneWindowOpen.current) return
                     setSelectedId(newId)
                     setInspectorTab('beat')
                     focusWhenReady(newId)
@@ -3939,6 +3948,7 @@ function StructureModeInner({
                     void reload()
                   }}
                   onNodeBusyChange={markNodeBusy}
+                  onWindowOpenChange={setSceneWindowOpen}
                 />
               ) : (
                 <CharTab

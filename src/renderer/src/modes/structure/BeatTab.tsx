@@ -41,6 +41,7 @@ export function BeatTab({
   onSaved,
   onDeleted,
   onNodeBusyChange,
+  onWindowOpenChange,
   aiProtected,
   protectionLocked,
   onToggleProtection
@@ -57,6 +58,8 @@ export function BeatTab({
   onSaved: () => void
   onDeleted: () => void
   onNodeBusyChange: (nodeId: string, busy: boolean) => void
+  /** 挿絵のウインドウ(生成・加工・ストック)が開いているか。開いている間は選択を動かさないため */
+  onWindowOpenChange: (open: boolean) => void
 }): React.JSX.Element {
   const [draft, setDraft] = useState<Partial<StoryNode>>({})
   // draft がどのシーンのものか。node が切り替わった直後の 1 レンダーでは draft が
@@ -73,6 +76,14 @@ export function BeatTab({
   const [sceneImageOpen, setSceneImageOpen] = useState(false)
   // 挿絵のストック(候補の一覧)ウインドウ
   const [stockOpen, setStockOpen] = useState(false)
+  // 上の 2 つは開いた時点のシーンに固定する。開いている間に選択が移っても、別のシーンの挿絵にしない
+  const [windowScene, setWindowScene] = useState<StoryNode | null>(null)
+  const openedScene = windowScene === null || windowScene.id === node.id ? node : windowScene
+  const windowOpen = sceneImageOpen || stockOpen
+  useEffect(() => {
+    onWindowOpenChange(windowOpen)
+    return () => onWindowOpenChange(false)
+  }, [windowOpen, onWindowOpenChange])
   // 挿絵のサムネイルをクリックしたときの拡大表示
   const [lightboxOpen, setLightboxOpen] = useState(false)
   const suggestElapsed = useElapsedSeconds(suggesting !== null)
@@ -367,7 +378,7 @@ export function BeatTab({
           )}
           {sceneImageOpen && (
             <SceneImageModal
-              node={node}
+              node={openedScene}
               characters={characters}
               onGenerated={onSaved}
               onClose={() => setSceneImageOpen(false)}
@@ -376,7 +387,7 @@ export function BeatTab({
           {stockOpen && (
             <MediaPicker
               ownerType="node"
-              ownerId={node.id}
+              ownerId={openedScene.id}
               aspect="1216 / 832"
               accept="image/png,image/jpeg,image/gif,image/webp,video/mp4,video/webm"
               onChanged={onSaved}
@@ -392,7 +403,7 @@ export function BeatTab({
               {/* 左から確かめて、最後に押す「生成」は右端(生成ウインドウと同じ並び) */}
               <div className="flex flex-1 flex-wrap gap-1.5">
                 <button
-                  onClick={() => setStockOpen(true)}
+                  onClick={() => { setWindowScene(node); setStockOpen(true) }}
                   className="rounded-md border px-2 py-0.5 text-[11px]"
                   style={{ borderColor: 'var(--border-strong)', color: 'var(--text-dim)' }}
                   data-tip="生成した候補と手持ちの画像・動画の一覧。ここから 1 枚を選び直したり、いらない候補を削除したりできます"
@@ -418,7 +429,7 @@ export function BeatTab({
                   </button>
                 )}
                 <button
-                  onClick={() => setSceneImageOpen(true)}
+                  onClick={() => { setWindowScene(node); setSceneImageOpen(true) }}
                   className="accent-action ml-auto inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 text-[11px] font-medium"
                   data-tip="ビート・場所・登場人物(参照画像)から ComfyUI でこの場面の画像を生成します"
                 >
