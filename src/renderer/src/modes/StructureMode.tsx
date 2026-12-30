@@ -2714,6 +2714,10 @@ function StructureModeInner({
     setSelectedEdgeId(null)
     setInspectorFocus('scene')
   })
+  // 章ノードのダブルクリックで章の中へ(章ビューのドリルダウン)
+  const onNodeDoubleClick = useStableCallback((_: React.MouseEvent, node: Node): void => {
+    if (node.type === 'chapterNode') setChapterView((node.data as ChapterNodeData).group.id)
+  })
   const onConnect = useStableCallback((connection: Connection): void => void handleConnect(connection))
   const isValidConnectionStable = useStableCallback((connection: Edge | Connection): boolean =>
     isValidConnection(connection as Connection)
@@ -3061,6 +3065,7 @@ function StructureModeInner({
             // 毎レンダー新しい関数を渡すと React Flow 内部の memo が外れ、
             // 画面に出ている全カード・全エッジが描き直される
             onNodeClick={onNodeClick}
+            onNodeDoubleClick={onNodeDoubleClick}
             onSelectionChange={handleSelectionChange}
             // 制作中は、接続・切断・移動・右クリックの操作(どれも書き換え)を受け付けない
             onConnect={productionEditingLocked ? undefined : onConnect}
