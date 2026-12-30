@@ -2125,3 +2125,19 @@ def test_inferred_setting_does_not_block_the_rest_of_the_response(store, monkeyp
     assert [e["changed"]["action"] for e in events if "changed" in e] == ["insert_scene", "update_scene"]
     assert not any("tool_error" in e for e in events)
     assert store.get_node("last")["beat"] == "村に戻る。灯りが見えた。"
+
+
+@pytest.mark.parametrize("edit,expected", [
+    ({"location": "hill"}, "hill"), ({"beat": "別の本文"}, None), ({"title": "改題"}, "port")])
+def test_inference_does_not_overwrite_what_the_author_decided_meanwhile(store, monkeypatch, edit, expected):
+    store.create_place({"id": "port", "name": "港"})
+    store.create_place({"id": "hill", "name": "丘"})
+
+    async def suggest(s, base_url, node_id, beat, field, **kwargs):
+        store.update_node(node_id, edit)
+        return {"found": True, "location": "port", "label": "港", "evidence": "港"}
+
+    monkeypatch.setattr(generation, "suggest_scene_setting", suggest)
+    inferred = run(production.infer_scene_setting(store, "fake", "last", {"elapsed_unit": "day"}))
+    assert store.get_node("last")["location"] == expected
+    assert ("location" in inferred) is (expected == "port")

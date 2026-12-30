@@ -684,6 +684,12 @@ async def infer_scene_setting(store, base_url, node_id, args):
             continue
         if not found.get("found"):
             continue
+        # 待つ間に作者が本文・経過・場所を決めていたら入れない
+        current = store.get_node(node_id)
+        if current is None:
+            break
+        if any(current.get(k) != node.get(k) for k in ("beat", *(("location",) if field == "location" else ("elapsed_unit", "elapsed_count")))):
+            continue
         if field == "elapsed":
             store.update_node(node_id, {"elapsed_unit": found["elapsed_unit"], "elapsed_count": found["elapsed_count"]})
         else:
