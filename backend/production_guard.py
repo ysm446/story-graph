@@ -256,6 +256,13 @@ def _sentences(text):
     return [s.strip() for s in _SENTENCE_SPLIT.split(text or "") if s and s.strip()]
 
 
+def _similar(a: str, b: str, threshold: float) -> bool:
+    """SequenceMatcher の ratio() が threshold 以上か。ratio() は重いので、必ず ratio() 以上になる安い見積もりで先に落とす。"""
+    matcher = difflib.SequenceMatcher(None, a, b)
+    return (matcher.real_quick_ratio() >= threshold and matcher.quick_ratio() >= threshold
+            and matcher.ratio() >= threshold)
+
+
 def retention(old: str, new: str) -> float:
     """元の本文の文のうち、新しい本文に(ほぼ)残っている割合。"""
     old_sentences = _sentences(old)
@@ -267,7 +274,7 @@ def retention(old: str, new: str) -> float:
         if sentence in (new or ""):
             kept += 1
             continue
-        if any(difflib.SequenceMatcher(None, sentence, candidate).ratio() >= 0.75 for candidate in new_sentences):
+        if any(_similar(sentence, candidate, 0.75) for candidate in new_sentences):
             kept += 1
     return kept / len(old_sentences)
 
@@ -307,7 +314,7 @@ def duplicate_scene(store, beat: str, exclude_id: str | None = None):
         if not other:
             continue
         if other == text or (len(text) >= DUPLICATE_MIN_CHARS and len(other) >= DUPLICATE_MIN_CHARS
-                             and difflib.SequenceMatcher(None, text, other).ratio() >= DUPLICATE_RATIO):
+                             and _similar(text, other, DUPLICATE_RATIO)):
             return node["id"], node.get("title") or "(無題)"
     return None
 
