@@ -198,26 +198,27 @@ def write_zip(
     # assets/audio は読み上げ音声のキャッシュ(清書からいつでも作り直せる)なので入れない
     assets = [a for a in _collect(root_path, "assets") if not a[1].startswith("assets/audio/")]
     snaps = _collect(root_path, "snapshots") if include_snapshots else []
-    manifest = {
+    manifest: dict[str, Any] = {
         "format": FORMAT,
         "kind": kind,
         "created_at": datetime.now(timezone.utc).isoformat(),
         "library_name": library_name(root),
         "db_size": db_copy.stat().st_size,
-        "assets": len(assets),
+        "assets": 0,  # 実際に入れた数(書き終えてから入れる)
         "includes_snapshots": bool(snaps),
     }
 
     part = dest_path.with_name(dest_path.name + ".part")
     try:
         with zipfile.ZipFile(part, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as zf:
-            zf.writestr(MANIFEST_NAME, json.dumps(manifest, ensure_ascii=False, indent=2))
             zf.write(db_copy, DB_NAME)
             for path, arcname in assets + snaps:
                 try:
                     zf.write(path, arcname, compress_type=_compress_type(path))
-                except OSError:
-                    continue  # 書き出し中に消えたファイルは飛ばす
+                except FileNotFoundError:
+                    continue  # 書き出し中に消えたファイルは飛ばす(読めないだけのファイルは失敗にする)
+                manifest["assets"] += arcname.startswith("assets/")
+            zf.writestr(MANIFEST_NAME, json.dumps(manifest, ensure_ascii=False, indent=2))
         os.replace(part, dest_path)
     except BaseException:
         Path(part).unlink(missing_ok=True)

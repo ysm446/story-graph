@@ -52,6 +52,32 @@ def test_export_adds_zip_suffix_without_eating_the_name(store, tmp_path):
     assert Path(result["path"]).name == "私の物語 v1.2.zip"
 
 
+def test_unreadable_asset_fails_the_backup(store, tmp_path, monkeypatch):
+    """読めない画像を黙って抜かした zip を「成功」にしない(自動なら古い世代まで消えてしまう)。
+    書き出している間に消えたファイルは飛ばし、件数は実際に入れた数にする。"""
+    for name in ("a.png", "b.png", "c.png"):
+        _asset(store, name)
+    real = zipfile.ZipFile.write
+    error: list[OSError] = [FileNotFoundError("消えた")]
+
+    def write(self, filename, arcname=None, **kwargs):
+        if Path(filename).name == "b.png":
+            raise error[0]
+        return real(self, filename, arcname, **kwargs)
+
+    monkeypatch.setattr(zipfile.ZipFile, "write", write)
+    dest = tmp_path / "o.zip"
+    assert backup.export_zip(store, str(dest))["assets"] == 2
+    assert backup.inspect(str(dest))["assets"] == 2
+    before = dest.read_bytes()
+
+    error[0] = PermissionError("使用中です")
+    with pytest.raises(PermissionError):
+        backup.export_zip(store, str(dest))
+    assert dest.read_bytes() == before  # 前の zip はそのまま
+    assert not list(tmp_path.glob("*.part"))
+
+
 def test_export_excludes_snapshots_by_default(store, tmp_path):
     import snapshots
 
