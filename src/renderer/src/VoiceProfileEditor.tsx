@@ -33,7 +33,7 @@ export default function VoiceProfileEditor({
   usedBy
 }: {
   profile: VoiceProfile
-  /** 画面に出ているか。隠れたら、鳴っている試し読みを止める */
+  /** 画面に出ているか。隠れたら試し読みを止める */
   active?: boolean
   onChanged: (profile: VoiceProfile) => void
   /** 渡すと「資料から下書き」(キャラの資料から声の説明を LLM で作る)を出す */
@@ -62,6 +62,7 @@ export default function VoiceProfileEditor({
   const [notice, setNotice] = useState<string | null>(null)
   const fileRef = useRef<HTMLInputElement | null>(null)
   const audioRef = useRef<HTMLAudioElement | null>(null)
+  const testAbortRef = useRef<AbortController | null>(null)
   const testElapsed = useElapsedSeconds(testing)
   // 声の説明を LLM で書く作業(資料から下書き / 説明を整える)。同じ声に同時には 1 つだけ走らせる
   const captionTask = useTasks().find((t) => t.kind === 'voice-caption' && t.nodeId === profile.id)
@@ -96,9 +97,14 @@ export default function VoiceProfileEditor({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [profile.id])
 
-  useEffect(() => () => audioRef.current?.pause(), [])
+  // 離れたら試し読みを止める。合成を待っている間に離れたときも、後から鳴らさない
+  const stopTest = (): void => {
+    testAbortRef.current?.abort()
+    audioRef.current?.pause()
+  }
+  useEffect(() => stopTest, [])
   useEffect(() => {
-    if (!active) audioRef.current?.pause()
+    if (!active) stopTest()
   }, [active])
 
   const save = async (patch: Parameters<typeof voiceApi.update>[1]): Promise<void> => {
@@ -156,12 +162,15 @@ export default function VoiceProfileEditor({
     audioRef.current?.pause()
     const audio = new Audio(url)
     audioRef.current = audio
-    void audio.play().catch((e) => setError(`再生できませんでした: ${String(e)}`))
+    // 鳴り始める前に止めた(続けて押した・離れた)のは失敗ではない
+    void audio.play().catch((e) => { if (!isAbortError(e)) setError(`再生できませんでした: ${String(e)}`) })
   }
 
   const handleTest = async (): Promise<void> => {
     if (!sample.trim()) return
     audioRef.current?.pause()
+    const controller = new AbortController()
+    testAbortRef.current = controller
     setTesting(true)
     setError(null)
     setNotice(null)
@@ -178,9 +187,10 @@ export default function VoiceProfileEditor({
           pause_after_ms: 0,
           edited: false
         },
-        undefined,
+        controller.signal,
         profile.id
       )
+      if (controller.signal.aborted) return
       if (!blob) throw new Error('音声が返りませんでした')
       const url = URL.createObjectURL(blob)
       const audio = new Audio(url)
@@ -196,7 +206,7 @@ export default function VoiceProfileEditor({
         seconds: Number.isFinite(audio.duration) ? audio.duration : null
       })
     } catch (e) {
-      setError(`試し読みに失敗しました: ${errorText(e)}`)
+      if (!isAbortError(e)) setError(`試し読みに失敗しました: ${errorText(e)}`)
     } finally {
       setTesting(false)
     }

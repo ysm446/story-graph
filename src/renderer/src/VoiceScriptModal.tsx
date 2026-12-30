@@ -34,6 +34,7 @@ export default function VoiceScriptModal({
   const [busy, setBusy] = useState(false)
   const [previewing, setPreviewing] = useState<number | null>(null)
   const audioRef = useRef<HTMLAudioElement | null>(null)
+  const previewAbortRef = useRef<AbortController | null>(null)
   // 閉じた後に LLM の結果が届いても、画面の状態には書かない
   const openRef = useRef(true)
   const annotating = useTasks().some((t) => t.kind === 'voice-script' && t.nodeId === render.id)
@@ -53,6 +54,7 @@ export default function VoiceScriptModal({
     return () => {
       active = false
       openRef.current = false
+      previewAbortRef.current?.abort() // 合成を待っている間に閉じたら、後から鳴らさない
       audioRef.current?.pause()
     }
   }, [render.id])
@@ -122,10 +124,13 @@ export default function VoiceScriptModal({
 
   const handlePreview = async (index: number): Promise<void> => {
     audioRef.current?.pause()
+    const controller = new AbortController()
+    previewAbortRef.current = controller
     setPreviewing(index)
     setError(null)
     try {
-      const blob = await ttsSpeak(lines[index])
+      const blob = await ttsSpeak(lines[index], controller.signal)
+      if (controller.signal.aborted) return
       if (!blob) {
         setError('この行は効果音ですが、いまのエンジンでは鳴らせないので間になります')
         return
@@ -146,7 +151,7 @@ export default function VoiceScriptModal({
       audioRef.current = audio
       await audio.play()
     } catch (e) {
-      setError(`試聴に失敗しました: ${errorText(e)}`)
+      if (!isAbortError(e)) setError(`試聴に失敗しました: ${errorText(e)}`)
     } finally {
       setPreviewing(null)
     }
