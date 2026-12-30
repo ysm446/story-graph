@@ -360,6 +360,22 @@ def test_placing_audio_while_the_same_file_is_playing(tmp_path, monkeypatch):
     assert [f.name for f in tmp_path.iterdir()] == ["a.wav"]
 
 
+def test_cache_status_while_files_disappear(tmp_path, monkeypatch):
+    """掃除と重なって、数えている途中でファイルが消えても失敗しない。"""
+    for name in ("a.wav", "b.wav"):
+        (tmp_path / name).write_bytes(b"1234")
+    real = Path.stat
+
+    def stat(self, **kwargs):
+        if self.name == "a.wav":
+            raise FileNotFoundError(self)
+        return real(self, **kwargs)
+
+    monkeypatch.setattr(Path, "stat", stat)
+    monkeypatch.setattr(Path, "is_file", lambda self: True)
+    assert voice.cache_status(tmp_path) == {"files": 1, "bytes": 4}
+
+
 # ---- Step 2: 台本の保存・引き継ぎ・LLM での話者と感情 ---------------------------
 
 

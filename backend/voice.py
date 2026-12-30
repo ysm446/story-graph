@@ -974,8 +974,15 @@ def sweep_audio(audio_dir: Path, keep: set[str], now: float | None = None) -> in
 def cache_status(audio_dir: Path | None) -> dict[str, Any]:
     if audio_dir is None or not audio_dir.is_dir():
         return {"files": 0, "bytes": 0}
-    files = [f for f in audio_dir.iterdir() if f.is_file()]
-    return {"files": len(files), "bytes": sum(f.stat().st_size for f in files)}
+    files = total = 0
+    for f in audio_dir.iterdir():
+        try:
+            if f.is_file():
+                total += f.stat().st_size
+                files += 1
+        except OSError:
+            continue  # 数えている間に掃除が消した
+    return {"files": files, "bytes": total}
 
 
 def clear_cache(audio_dir: Path | None) -> int:

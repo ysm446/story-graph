@@ -91,6 +91,13 @@ def _fetching_mark(cache: Path, repo: str, rev: str) -> Path:
     return cache / f".story-graph-fetching-{repo.replace('/', '--')}-{rev}"
 
 
+def _size(path: Path) -> int:
+    try:
+        return dir_size(path) if path.is_dir() else path.stat().st_size
+    except OSError:
+        return 0  # 数えている間に消えた(取得の途中のファイルは名前が変わる)
+
+
 def _patterns(model: dict[str, Any]) -> list[str]:
     return [str(p) for p in model.get("files") or ["*"]]
 
@@ -155,7 +162,7 @@ def status(engine: dict[str, Any], settings: dict[str, str], models_dir: str) ->
             "previous": prev,
             "previous_cached": bool(prev) and is_cached(m, prev, cache),
             "shared_with": _shared_with(m["repo"], engine["id"]),
-            "unused_bytes": sum(dir_size(p) if p.is_dir() else p.stat().st_size for p in unused),
+            "unused_bytes": sum(_size(p) for p in unused),
         })
     return out
 
