@@ -3,7 +3,7 @@ import { api, assetUrl, isAbortError, isVideoAsset, onRenderSaved, renderStream 
 import { CrossfadeLoopVideo, DEFAULT_VIDEO_CROSSFADE_SECONDS } from '../CrossfadeLoopVideo'
 import { downloadBlob } from '../downloadBlob'
 import { Icon } from '../icons'
-import { FONT_OPTIONS, FONT_SIZES, RenderStyleControls, useRenderStyle } from '../RenderStyle'
+import { FONT_OPTIONS, FONT_SIZES, RenderStyleControls, saveReaderSettings, useRenderStyle } from '../RenderStyle'
 import { cancelTask, enqueueTask, useAnyTask, type Task } from '../tasks'
 import { ElapsedLabel } from '../ElapsedLabel'
 import { useReadAloud } from '../useReadAloud'
@@ -814,7 +814,7 @@ function ReaderMode({
               key={v.id}
               onClick={() => {
                 setViewMode(v.id)
-                void api.putSettings({ reader_view: v.id })
+                saveReaderSettings({ reader_view: v.id })
               }}
               className="px-2.5 py-1 text-[12px]"
               style={
@@ -910,7 +910,7 @@ function ReaderMode({
             onChange={(e) => {
               const id = e.target.value as TypingSpeedId
               setTypingSpeed(id)
-              void api.putSettings({ reader_typing_speed: id })
+              saveReaderSettings({ reader_typing_speed: id })
             }}
             className="rounded-lg border px-2 py-1 text-[12px]"
             style={selectStyle}

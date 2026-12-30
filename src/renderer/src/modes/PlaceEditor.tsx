@@ -178,9 +178,13 @@ export default function PlaceEditor({
   }
 
   const removeImage = async (): Promise<void> => {
-    await api.updatePlace(place.id, { image_path: null })
-    setDraft((d) => ({ ...d, image_path: null }))
-    await onChanged()
+    try {
+      await api.updatePlace(place.id, { image_path: null })
+      setDraft((d) => ({ ...d, image_path: null }))
+      await onChanged()
+    } catch (e) {
+      void showAlert(`画像を外せませんでした: ${String(e)}`)
+    }
   }
 
   // 画像は即保存なので、保存値が変わったら(ストックの選び直し・生成の決定など)下書きにも写す
@@ -195,9 +199,13 @@ export default function PlaceEditor({
   const handleDelete = async (): Promise<void> => {
     if (!(await askConfirm(`「${place.name}」を削除しますか?\nこの場所を使っているシーンは「引き継ぐ」に戻ります。`, '削除')))
       return
-    await api.deletePlace(place.id)
-    onDeleted()
-    await onChanged()
+    try {
+      await api.deletePlace(place.id)
+      onDeleted()
+      await onChanged()
+    } catch (e) {
+      void showAlert(`削除に失敗しました: ${String(e)}`)
+    }
   }
 
   return (

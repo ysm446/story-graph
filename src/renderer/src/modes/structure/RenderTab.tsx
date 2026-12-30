@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { api, assetUrl, isAbortError, isVideoAsset, onRenderSaved, renderStream } from '../../api'
 import { CrossfadeLoopVideo, DEFAULT_VIDEO_CROSSFADE_SECONDS } from '../../CrossfadeLoopVideo'
 import { MsgActionButton, StatsLine, SystemPromptModal } from '../../GenMeta'
-import { FONT_OPTIONS, FONT_SIZES, LengthSelect, lengthLabel, RenderStyleControls, type RenderStyleState } from '../../RenderStyle'
+import { FONT_OPTIONS, FONT_SIZES, LengthSelect, lengthLabel, RenderStyleControls, saveReaderSettings, type RenderStyleState } from '../../RenderStyle'
 import { showStatusNotice } from '../../statusNotice'
 import { cancelTask, enqueueTask, useTaskFor } from '../../tasks'
 import { useElapsedSeconds } from '../../useElapsed'
@@ -171,7 +171,7 @@ export function RenderTab({
   const changeDisplay = (patch: Partial<RenderTabDisplay>): void => {
     displayCache = { ...display, ...patch }
     setDisplay(displayCache)
-    void api.putSettings({
+    saveReaderSettings({
       ...(patch.fontId !== undefined && { render_tab_font: patch.fontId }),
       ...(patch.fontSize !== undefined && { render_tab_font_size: String(patch.fontSize) })
     })

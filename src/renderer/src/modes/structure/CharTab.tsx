@@ -1,5 +1,5 @@
 import DetailSplit from '../../DetailSplit'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { api } from '../../api'
 import CharAvatar from '../../CharAvatar'
 import RelationBar from '../../RelationBar'
@@ -122,16 +122,26 @@ export function CharTab({
   const charState = charId ? state?.chars[charId] : null
   const nameOf = (id: string): string => characters.find((c) => c.id === id)?.name ?? id
 
-  const appendEvent = async (event: StoryEvent['payload'] & object, type: string): Promise<void> => {
+  const shownNodeId = useRef(node.id)
+  shownNodeId.current = node.id
+  const appending = useRef(false)
+  /** 記録できたら onSaved で入力欄を空にする(失敗したら書いた文を残す)。保存を待つ間の連打は受けない */
+  const appendEvent = async (event: StoryEvent['payload'] & object, type: string, onSaved?: () => void): Promise<void> => {
+    if (appending.current) return
+    appending.current = true
+    const nodeId = node.id
     setError(null)
     try {
-      await api.putEvents(node.id, [
-        ...(await latestEventInputs(node.id, node.events)),
+      await api.putEvents(nodeId, [
+        ...(await latestEventInputs(nodeId, node.events)),
         { type, payload: event as Record<string, unknown>, source: 'user' as const }
       ])
+      if (shownNodeId.current === nodeId) onSaved?.()
       onChanged()
     } catch (e) {
-      setError(String(e))
+      if (shownNodeId.current === nodeId) setError(String(e))
+    } finally {
+      appending.current = false
     }
   }
 
@@ -283,9 +293,9 @@ export function CharTab({
                   if (!memContent.trim()) return
                   void appendEvent(
                     { char: charId, content: memContent.trim(), emotion: 0, importance: 0.5, refs: [] },
-                    'memory_add'
+                    'memory_add',
+                    () => setMemContent('')
                   )
-                  setMemContent('')
                 }}
                 className="rounded-md px-2 py-0.5 text-[12px] font-medium text-white"
                 style={{ background: 'var(--accent)' }}
@@ -332,9 +342,10 @@ export function CharTab({
               <button
                 onClick={() => {
                   if (!factKey.trim()) return
-                  void appendEvent({ scope: 'char', char: charId, key: factKey.trim(), value: factValue }, 'fact_set')
-                  setFactKey('')
-                  setFactValue('')
+                  void appendEvent({ scope: 'char', char: charId, key: factKey.trim(), value: factValue }, 'fact_set', () => {
+                    setFactKey('')
+                    setFactValue('')
+                  })
                 }}
                 className="rounded-md px-2 py-0.5 text-[12px] font-medium text-white"
                 style={{ background: 'var(--accent)' }}
@@ -421,9 +432,10 @@ export function CharTab({
                     reason: relReason || '手動修正'
                   }
                   if (relLabel.trim()) payload.label = relLabel.trim()
-                  void appendEvent(payload, 'relationship_set')
-                  setRelReason('')
-                  setRelLabel('')
+                  void appendEvent(payload, 'relationship_set', () => {
+                    setRelReason('')
+                    setRelLabel('')
+                  })
                 }}
                 className="rounded-md px-2 py-0.5 text-[12px] font-medium text-white"
                 style={{ background: 'var(--accent)' }}

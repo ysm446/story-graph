@@ -149,6 +149,12 @@ export function LengthSelect({
   )
 }
 
+/** 選んだその場で画面に反映した表示・清書の設定を保存する。失敗しても画面はそのままなので、次に開くと
+ *  戻ってしまうことをステータスバーで知らせる */
+export function saveReaderSettings(patch: Record<string, string>): void {
+  void api.putSettings(patch).catch((e) => showStatusNotice(`設定を保存できませんでした: ${String(e)}`))
+}
+
 export interface RenderStyleState {
   presets: StylePreset[]
   preset: StylePreset | null
@@ -184,7 +190,7 @@ export function useRenderStyle(): RenderStyleState {
     setPresets(p)
     if (selectId) {
       setPresetIdState(selectId)
-      void api.putSettings({ reader_preset_id: selectId })
+      saveReaderSettings({ reader_preset_id: selectId })
     } else {
       setPresetIdState((prev) => (prev && p.some((x) => x.id === prev) ? prev : p[0]?.id ?? null))
     }
@@ -214,27 +220,27 @@ export function useRenderStyle(): RenderStyleState {
 
   const setPresetId = useCallback((id: string): void => {
     setPresetIdState(id)
-    void api.putSettings({ reader_preset_id: id })
+    saveReaderSettings({ reader_preset_id: id })
   }, [])
 
   const setPovChar = useCallback((id: string | null): void => {
     setPovCharState(id)
-    void api.putSettings({ reader_pov_char: id ?? '' })
+    saveReaderSettings({ reader_pov_char: id ?? '' })
   }, [])
 
   const setTargetChars = useCallback((chars: number): void => {
     setTargetCharsState(chars)
-    void api.putSettings({ reader_target_chars: String(chars) })
+    saveReaderSettings({ reader_target_chars: String(chars) })
   }, [])
 
   const setFontId = useCallback((id: string): void => {
     setFontIdState(id)
-    void api.putSettings({ reader_font: id })
+    saveReaderSettings({ reader_font: id })
   }, [])
 
   const setFontSize = useCallback((size: number): void => {
     setFontSizeState(size)
-    void api.putSettings({ reader_font_size: String(size) })
+    saveReaderSettings({ reader_font_size: String(size) })
   }, [])
 
   return {

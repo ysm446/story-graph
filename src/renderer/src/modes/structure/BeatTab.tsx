@@ -420,7 +420,7 @@ export function BeatTab({
                 </button>
                 {node.image_path && (
                   <button
-                    onClick={() => void api.setNodeImage(node.id, null).then(onSaved)}
+                    onClick={() => void api.setNodeImage(node.id, null).then(onSaved).catch((err) => setError(String(err)))}
                     className="rounded-md border px-2 py-0.5 text-[11px]"
                     style={{ borderColor: 'var(--border-strong)', color: 'var(--text-dim)' }}
                     data-tip="挿絵を外します(ストックには残るので、あとから選び直せます)"

@@ -251,21 +251,24 @@ export default function SettingsMode(): React.JSX.Element {
     void refreshStatus()
   }
 
+  const changeModelsDir = async (dir: string): Promise<void> => {
+    setModelsDirError(null)
+    await save({ models_dir: dir })
+    try {
+      await loadModels()
+    } catch (e) {
+      setModelsDirError(`モデルの一覧を読み込めませんでした: ${String(e)}`)
+    }
+  }
+
   // モデルフォルダを選び直す。llm_model_path はそのまま残す(新しいフォルダに
   // 無ければ一覧では「外部パス」として出るので、選び直すまで今のモデルで動く)
   const handleChooseModelsDir = async (): Promise<void> => {
     const dir = await window.storyGraph.chooseFolder('GGUF モデルのフォルダを選択')
-    if (!dir) return
-    setModelsDirError(null)
-    await save({ models_dir: dir })
-    await loadModels()
+    if (dir) await changeModelsDir(dir)
   }
 
-  const handleResetModelsDir = async (): Promise<void> => {
-    setModelsDirError(null)
-    await save({ models_dir: '' })
-    await loadModels()
-  }
+  const handleResetModelsDir = (): Promise<void> => changeModelsDir('')
 
   const handleOpenModelsDir = async (): Promise<void> => {
     const dir = modelsDir?.dir
